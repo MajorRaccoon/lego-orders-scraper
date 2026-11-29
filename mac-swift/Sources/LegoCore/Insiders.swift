@@ -17,9 +17,13 @@ import Foundation
 //     +0
 
 public let insidersPurchasesURL = "https://www.lego.com/en-us/insiders/account#purchased"
+/// The apps' default "on or after" date in Insiders points mode: early enough to read every purchase.
+public let insidersDefaultSinceDate = SimpleDate(year: 2010, month: 1, day: 1)
 public let insidersJSONName = "lego_insiders_purchases.json"
 public let insidersCSVName = "lego_insiders_purchases.csv"
 public let insidersHTMLName = "lego_insiders_purchases.html"
+/// How far back earlier runs have read the Points History ("all" = to the last page, or a date).
+public let insidersProgressName = "lego_insiders_progress.json"
 
 /// One line under an invoice: a set ("Item 75444 AT-RT Attack"), a part or bag ("Item BRICK 1X3
 /// SKU: 362201"), or just LEGO's article number ("SKU: 6000001"), with the points it earned.
@@ -292,6 +296,50 @@ public func renderInsidersHTML(_ purchases: [InsidersPurchase], now: Date = Date
         + "</div>\n</body>\n</html>\n"
 }
 
+// MARK: - How far back earlier runs read
+
+/// How far back the saved purchases are complete: every page (`.all`), or back to a date.
+public enum InsidersCoverage: Equatable {
+    case all
+    case backTo(SimpleDate)
+
+    /// Does this cover a run that wants purchases back to `since` (nil = every purchase)?
+    func covers(_ since: SimpleDate?) -> Bool {
+        switch self {
+        case .all: return true
+        case let .backTo(date): return since.map { date <= $0 } ?? false
+        }
+    }
+
+    /// The wider of the two.
+    func union(_ other: InsidersCoverage?) -> InsidersCoverage {
+        switch (self, other) {
+        case (.all, _), (_, .all?): return .all
+        case let (.backTo(a), .backTo(b)?): return .backTo(min(a, b))
+        default: return self
+        }
+    }
+}
+
+func loadInsidersCoverage(_ url: URL) -> InsidersCoverage? {
+    guard let text = try? String(contentsOf: url, encoding: .utf8), let value = try? JSONParser.parse(text),
+          let back = value["read_back_to"]?.stringValue else { return nil }
+    if back == "all" { return .all }
+    guard let g = Rx.match("^(\\d{4})-(\\d{2})-(\\d{2})$", back), let y = g[1].flatMap({ Int($0) }),
+          let m = g[2].flatMap({ Int($0) }), let d = g[3].flatMap({ Int($0) }), let date = SimpleDate.valid(year: y, month: m, day: d)
+    else { return nil }
+    return .backTo(date)
+}
+
+func saveInsidersCoverage(_ coverage: InsidersCoverage, to url: URL) throws {
+    let value: String
+    switch coverage {
+    case .all: value = "all"
+    case let .backTo(d): value = String(format: "%04d-%02d-%02d", d.year, d.month, d.day)
+    }
+    try atomicWrite(url, text: JSONWriter.write(.object([("read_back_to", .string(value))])))
+}
+
 // MARK: - Fetching every page
 
 /// A browser page that can also click page buttons and tabs (the Points History pages), and list
@@ -351,6 +399,12 @@ public final class InsidersScraper {
     public func run(_ o: InsidersOptions) async throws -> [InsidersPurchase] {
         let previous = o.fresh ? [] : loadInsidersPurchases(o.jsonURL)
         let saved = Set(previous.map(\.purchaseID))
+        // Pages of only saved purchases end the run only when earlier runs read at least as far back
+        // as this one wants (e.g. not after a run that stopped at a later since date).
+        let progressURL = o.jsonURL.deletingLastPathComponent().appendingPathComponent(insidersProgressName)
+        let earlier = o.fresh ? nil : loadInsidersCoverage(progressURL)
+        let canStopAtSaved = earlier?.covers(o.sinceDate) ?? false
+        var reachedEnd: InsidersCoverage?
         if !previous.isEmpty { log("\(previous.count) purchase(s) saved by an earlier run.") }
 
         log("\nOpening LEGO Insiders Points History...")
@@ -396,15 +450,18 @@ public final class InsidersScraper {
 
             if stop.requested { log("Stopped."); break }
             if onPage.isEmpty { log("(no purchases on this page -- done)"); break }
-            if reachedSince { log("(reached purchases before the since date -- done)"); break }
+            if reachedSince {
+                if let since = o.sinceDate { reachedEnd = .backTo(since) }
+                log("(reached purchases before the since date -- done)"); break
+            }
             if reachedMax || (o.maxPurchases.map { found.count >= $0 } ?? false) { log("(reached the maximum number of purchases -- done)"); break }
-            if !saved.isEmpty, onPage.allSatisfy({ saved.contains($0.purchaseID) }) {
+            if canStopAtSaved, !saved.isEmpty, onPage.allSatisfy({ saved.contains($0.purchaseID) }) {
                 log("(this page only has purchases saved by an earlier run -- done; turn on \"Refetch everything\" to read every page)")
                 break
             }
 
             let firstID = onPage.first?.purchaseID
-            guard await page.clickPageNumber(pageNumber + 1) else { log("(that was the last page)"); break }
+            guard await page.clickPageNumber(pageNumber + 1) else { reachedEnd = .all; log("(that was the last page)"); break }
             var changed = false
             var waited = 0.0
             while waited < o.pageWait {
@@ -418,6 +475,7 @@ public final class InsidersScraper {
             try await page.sleep(o.delay)
         }
 
+        if let reachedEnd { try? saveInsidersCoverage(reachedEnd.union(earlier), to: progressURL) }
         var all = mergeInsidersPurchases(found, previous: previous)
         if o.lookUpSKUs, let cacheURL = o.skuCacheURL, !stop.requested {
             all = try await lookUpSKUs(all, cacheURL: cacheURL, retryNotFound: o.fresh, delay: o.lookupDelay)

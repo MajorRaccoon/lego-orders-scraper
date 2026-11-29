@@ -18,8 +18,9 @@ final class AppModel: ObservableObject {
     @Published var reportExists = false
 
     // Options (saved between launches, except "Refetch everything", which is off at every launch)
-    @Published var useSinceDate: Bool { didSet { defaults.set(useSinceDate, forKey: "useSinceDate") } }
-    @Published var sinceDate: Date { didSet { defaults.set(sinceDate, forKey: "sinceDate") } }
+    // "Only orders placed on or after": kept separately for each mode (see sinceSettings).
+    @Published var useSinceDate: Bool { didSet { defaults.set(useSinceDate, forKey: sinceKey("useSinceDate")) } }
+    @Published var sinceDate: Date { didSet { defaults.set(sinceDate, forKey: sinceKey("sinceDate")) } }
     @Published var maxOrdersText: String { didSet { defaults.set(maxOrdersText, forKey: "maxOrders") } }
     @Published var fresh = false
     @Published var leaveOutTracking: Bool { didSet { defaults.set(leaveOutTracking, forKey: "leaveOutTracking") } }
@@ -29,7 +30,16 @@ final class AppModel: ObservableObject {
     @Published var loadMoreFinalWait: Double { didSet { defaults.set(loadMoreFinalWait, forKey: "loadMoreFinalWait") } }
     @Published var savePageText: Bool { didSet { defaults.set(savePageText, forKey: "savePageText") } }
     @Published var lookUpSKUs: Bool { didSet { defaults.set(lookUpSKUs, forKey: "lookUpSKUs") } }
-    @Published var fetchMode: FetchMode { didSet { defaults.set(fetchMode.rawValue, forKey: "fetchMode"); refreshFiles() } }
+    @Published var fetchMode: FetchMode {
+        didSet {
+            defaults.set(fetchMode.rawValue, forKey: "fetchMode")
+            let since = Self.sinceSettings(fetchMode, defaults)
+            useSinceDate = since.0
+            sinceDate = since.1
+            refreshFiles()
+            if !isBusy { goToStartPage() }  // show the page this mode reads
+        }
+    }
     /// Where the JSON, CSV and HTML files are saved ("Save files to"). Defaults to dataDir.
     @Published var outputDir: URL {
         didSet {
@@ -65,8 +75,10 @@ final class AppModel: ObservableObject {
 
     init() {
         let d = UserDefaults.standard
-        useSinceDate = d.object(forKey: "useSinceDate") as? Bool ?? true
-        sinceDate = d.object(forKey: "sinceDate") as? Date ?? defaultSinceDate.toDate()
+        let mode = d.string(forKey: "fetchMode").flatMap(FetchMode.init(rawValue:)) ?? .orders
+        let since = Self.sinceSettings(mode, d)
+        useSinceDate = since.0
+        sinceDate = since.1
         maxOrdersText = d.string(forKey: "maxOrders") ?? ""
         makeHTML = d.object(forKey: "makeHTML") as? Bool ?? true
         leaveOutTracking = d.object(forKey: "leaveOutTracking") as? Bool ?? false
@@ -74,16 +86,30 @@ final class AppModel: ObservableObject {
         loadMoreDelay = d.object(forKey: "loadMoreDelay") as? Double ?? 1.2
         loadMoreFinalWait = d.object(forKey: "loadMoreFinalWait") as? Double ?? 5.0
         savePageText = d.object(forKey: "savePageText") as? Bool ?? false
-        fetchMode = d.string(forKey: "fetchMode").flatMap(FetchMode.init(rawValue:)) ?? .orders
+        fetchMode = mode
         lookUpSKUs = d.object(forKey: "lookUpSKUs") as? Bool ?? true
         outputDir = d.string(forKey: "outputDir").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? AppModel.defaultDataDir
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
         renameOldCSV(csvURL)
         refreshFiles()
-        page.webView.load(URLRequest(url: URL(string: ordersURL)!))
+        page.webView.load(URLRequest(url: URL(string: startURL)!))
     }
 
     var isBusy: Bool { phase != .idle }
+
+    /// The since-date settings of each mode: orders default to the usual since date, Insiders
+    /// points to 1/1/2010 so every purchase is read.
+    static func sinceSettings(_ mode: FetchMode, _ d: UserDefaults) -> (Bool, Date) {
+        let prefix = mode == .insiders ? "insiders." : ""
+        let fallback = mode == .insiders ? insidersDefaultSinceDate : defaultSinceDate
+        return (d.object(forKey: prefix + "useSinceDate") as? Bool ?? true,
+                d.object(forKey: prefix + "sinceDate") as? Date ?? fallback.toDate())
+    }
+
+    private func sinceKey(_ key: String) -> String { fetchMode == .insiders ? "insiders." + key : key }
+
+    /// The page each mode reads: My Orders, or the Insiders Points History.
+    var startURL: String { fetchMode == .insiders ? insidersPurchasesURL : ordersURL }
 
     // MARK: Log
 
@@ -294,11 +320,11 @@ final class AppModel: ObservableObject {
         Task {
             await page.forgetLogin()
             append("Saved LEGO.com login removed. You'll be asked to log in on the next run.")
-            page.webView.load(URLRequest(url: URL(string: ordersURL)!))
+            page.webView.load(URLRequest(url: URL(string: startURL)!))
         }
     }
 
-    func goToOrdersPage() { page.webView.load(URLRequest(url: URL(string: ordersURL)!)) }
+    func goToStartPage() { page.webView.load(URLRequest(url: URL(string: startURL)!)) }
 }
 
 private extension Array {

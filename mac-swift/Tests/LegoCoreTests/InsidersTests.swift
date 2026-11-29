@@ -193,6 +193,30 @@ final class InsidersScraperTests: XCTestCase {
         XCTAssertEqual(page.clicked, [2])
     }
 
+    func testKeepsGoingPastSavedPagesWhenEarlierRunsStoppedAtALaterDate() async throws {
+        let pages = [insidersPage([row(5, "11/05/2026"), row(4, "10/04/2026")]),
+                     insidersPage([row(3, "09/03/2026"), row(2, "08/02/2026")]),
+                     insidersPage([row(1, "07/01/2026")])]
+        // First run: back to 9/1/2026 only (stops on page 2).
+        var first = options()
+        first.sinceDate = SimpleDate.valid(year: 2026, month: 9, day: 1)
+        let page = FakeInsidersPage(pages: pages)
+        _ = try await InsidersScraper(page: page, stop: StopFlag(), log: { _ in }, waitForLogin: {}).run(first)
+        XCTAssertEqual(page.clicked, [2])
+        // Second run, back to 2010: page 1 only has saved purchases, but older ones were never read,
+        // so it keeps going to the last page.
+        var second = options()
+        second.sinceDate = SimpleDate.valid(year: 2010, month: 1, day: 1)
+        page.clicked = []
+        let all = try await InsidersScraper(page: page, stop: StopFlag(), log: { _ in }, waitForLogin: {}).run(second)
+        XCTAssertEqual(all.count, 5)
+        XCTAssertEqual(page.clicked, [2, 3])
+        // Third run: now everything is read, so a page of saved purchases ends it.
+        page.clicked = []
+        _ = try await InsidersScraper(page: page, stop: StopFlag(), log: { _ in }, waitForLogin: {}).run(second)
+        XCTAssertEqual(page.clicked, [])
+    }
+
     func testSinceDateAndMaximum() async throws {
         let pages = [insidersPage([row(5, "11/05/2026"), row(4, "10/04/2026")]),
                      insidersPage([row(3, "09/03/2026"), row(2, "08/02/2026")])]

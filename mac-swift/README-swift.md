@@ -44,8 +44,11 @@ Switch **Fetch** at the top of the window to **Insiders points** to read your LE
 - **Every purchase that earned points**, both online orders (`WEB_T…`, with their order number) and LEGO Store purchases (`LBR_…`), which the order history doesn't have.
 - **Each purchase's invoices** and the points each item earned. Items have a set number and name, or LEGO's article number (SKU).
 - **No prices.** The page shows points, not prices. Points are added once an order ships.
-- **Every page, newest first.** The app clicks through the pages (1, 2, 3 …), saving after each one. On later runs it stops at the first page that only has purchases saved before; **Refetch everything** reads them all again.
-- **Since date and Max orders** apply here too, to purchases.
+- **Choosing the mode switches the browser** to that mode's page: **Points History** for Insiders points, **My Orders** for Orders.
+- **Every page, newest first.** The app clicks through the pages (1, 2, 3 …), saving after each one.
+  - **Later runs stop early** at the first page that only has purchases saved before. They do that only once an earlier run has read all the way back (to the last page, or to an earlier "on or after" date). The app remembers how far back it has read in `lego_insiders_progress.json`.
+  - **Refetch everything** reads every page again.
+- **"Only purchases made on or after"** has its own date in this mode, **1/1/2010** by default, so every purchase is read. **Max orders** applies to purchases.
 - **Saved as** `lego_insiders_purchases.json`, `.csv` (one row per item) and `.html` (points by year, and every purchase with its items), next to the order files.
 - **SKU-only lines get their set number and name** when **Look up SKUs on Brickset (via Google)** is on (the default):
   - **How:** the app searches Google for `LEGO <SKU> site:brickset.com` in its browser, opens the Brickset set pages it finds, and keeps the one whose **LEGO item numbers** list that SKU. The CSV gets a `brickset_url` column, and the report links each name to its Brickset page.
