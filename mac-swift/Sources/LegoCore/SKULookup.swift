@@ -8,7 +8,7 @@ import Foundation
 
 public let skuLookupName = "lego_sku_lookup.json"
 /// Bumped when the lookup gets better: "not found" answers from an older version are tried again.
-public let skuLookupVersion = 3
+public let skuLookupVersion = 4
 
 /// What Brickset says about a SKU: the set number ("40914"), its name and the page it came from.
 public struct SKUInfo: Equatable {
