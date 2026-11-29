@@ -37,6 +37,17 @@ This runs the tests, then builds `mac-swift/dist/LEGO Order Scraper.app` (works 
 
 Options that match the command line: the since-date box is `--since-date`, **Max orders** is `--max-orders`, **Refetch everything** is `--fresh`, **Save files to** is `--output-dir`, **Leave out tracking numbers** is `--no-tracking`, and **Advanced** has the three wait times (`--delay`, `--load-more-delay`, `--load-more-final-wait`). `--cookie-source` isn't needed because you log in inside the app.
 
+## LEGO Insiders points
+
+Switch **Fetch** at the top of the window to **Insiders points** to read your LEGO Insiders **Points History** (lego.com → Account → Points History → Purchases Made) instead of the order history:
+
+- **Every purchase that earned points**, both online orders (`WEB_T…`, with their order number) and LEGO Store purchases (`LBR_…`), which the order history doesn't have.
+- **Each purchase's invoices** and the points each item earned. Items have a set number and name, or LEGO's article number (SKU).
+- **No prices.** The page shows points, not prices. Points are added once an order ships.
+- **Every page, newest first.** The app clicks through the pages (1, 2, 3 …), saving after each one. On later runs it stops at the first page that only has purchases saved before; **Refetch everything** reads them all again.
+- **Since date and Max orders** apply here too, to purchases.
+- **Saved as** `lego_insiders_purchases.json`, `.csv` (one row per item) and `.html` (points by year, and every purchase with its items), next to the order files.
+
 ## If orders come out wrong
 
 The app reads the same page text as the Python scraper, but through Safari's engine instead of Chrome's, so a page could occasionally read slightly differently. To help fix it:

@@ -47,6 +47,12 @@ struct ScrapeView: View {
 
     @ViewBuilder private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Picker("Fetch", selection: $model.fetchMode) {
+                Text("Orders").tag(OrdersModel.FetchMode.orders)
+                Text("Insiders points").tag(OrdersModel.FetchMode.insiders)
+            }
+            .pickerStyle(.segmented)
+            .disabled(model.isBusy)
             switch model.phase {
             case .idle:
                 Button { model.start() } label: {
@@ -165,6 +171,7 @@ struct OptionsView: View {
                     }
                     Toggle("Refetch everything", isOn: $model.fresh)
                     Toggle("Leave out tracking numbers", isOn: $model.leaveOutTracking)
+                        .disabled(model.fetchMode == .insiders)
                 } header: {
                     Text("What to fetch")
                 } footer: {
