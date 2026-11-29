@@ -17,9 +17,13 @@ import Foundation
 //     +0
 
 public let insidersPurchasesURL = "https://www.lego.com/en-us/insiders/account#purchased"
+/// The apps' default "on or after" date in Insiders points mode: early enough to read every purchase.
+public let insidersDefaultSinceDate = SimpleDate(year: 2010, month: 1, day: 1)
 public let insidersJSONName = "lego_insiders_purchases.json"
 public let insidersCSVName = "lego_insiders_purchases.csv"
 public let insidersHTMLName = "lego_insiders_purchases.html"
+/// How far back earlier runs have read the Points History ("all" = to the last page, or a date).
+public let insidersProgressName = "lego_insiders_progress.json"
 
 /// One line under an invoice: a set ("Item 75444 AT-RT Attack"), a part or bag ("Item BRICK 1X3
 /// SKU: 362201"), or just LEGO's article number ("SKU: 6000001"), with the points it earned.
@@ -292,6 +296,50 @@ public func renderInsidersHTML(_ purchases: [InsidersPurchase], now: Date = Date
         + "</div>\n</body>\n</html>\n"
 }
 
+// MARK: - How far back earlier runs read
+
+/// How far back the saved purchases are complete: every page (`.all`), or back to a date.
+public enum InsidersCoverage: Equatable {
+    case all
+    case backTo(SimpleDate)
+
+    /// Does this cover a run that wants purchases back to `since` (nil = every purchase)?
+    func covers(_ since: SimpleDate?) -> Bool {
+        switch self {
+        case .all: return true
+        case let .backTo(date): return since.map { date <= $0 } ?? false
+        }
+    }
+
+    /// The wider of the two.
+    func union(_ other: InsidersCoverage?) -> InsidersCoverage {
+        switch (self, other) {
+        case (.all, _), (_, .all?): return .all
+        case let (.backTo(a), .backTo(b)?): return .backTo(min(a, b))
+        default: return self
+        }
+    }
+}
+
+func loadInsidersCoverage(_ url: URL) -> InsidersCoverage? {
+    guard let text = try? String(contentsOf: url, encoding: .utf8), let value = try? JSONParser.parse(text),
+          let back = value["read_back_to"]?.stringValue else { return nil }
+    if back == "all" { return .all }
+    guard let g = Rx.match("^(\\d{4})-(\\d{2})-(\\d{2})$", back), let y = g[1].flatMap({ Int($0) }),
+          let m = g[2].flatMap({ Int($0) }), let d = g[3].flatMap({ Int($0) }), let date = SimpleDate.valid(year: y, month: m, day: d)
+    else { return nil }
+    return .backTo(date)
+}
+
+func saveInsidersCoverage(_ coverage: InsidersCoverage, to url: URL) throws {
+    let value: String
+    switch coverage {
+    case .all: value = "all"
+    case let .backTo(d): value = String(format: "%04d-%02d-%02d", d.year, d.month, d.day)
+    }
+    try atomicWrite(url, text: JSONWriter.write(.object([("read_back_to", .string(value))])))
+}
+
 // MARK: - Fetching every page
 
 /// A browser page that can also click page buttons and tabs (the Points History pages), and list
@@ -300,6 +348,8 @@ public protocol PagedBrowserPage: BrowserPage {
     var currentURL: String { get }
     /// The address of every link on the page, in page order.
     func linkHrefs() async -> [String]
+    /// The page's HTML (a Brickset set page opened in the browser).
+    func pageHTML() async -> String
     /// Click the button for page `n` at the bottom of the list (or a "next page" button). False if there's none.
     func clickPageNumber(_ n: Int) async -> Bool
     /// Click a visible tab, button or link whose text is `label`. False if there's none.
@@ -338,12 +388,13 @@ public final class InsidersScraper {
     let stop: StopFlag
     let log: (String) -> Void
     let waitForLogin: () async throws -> Void
-    let fetchHTML: (URL) async throws -> String
+    let fetchHTML: ((URL) async throws -> String)?
 
-    /// - fetchHTML: downloads a Brickset set page (replaced by a fake in tests).
+    /// - fetchHTML: gets a Brickset set page's HTML. By default the page is opened in the browser,
+    ///   like a person would (tests pass a fake).
     public init(page: PagedBrowserPage, stop: StopFlag, log: @escaping (String) -> Void,
                 waitForLogin: @escaping () async throws -> Void,
-                fetchHTML: @escaping (URL) async throws -> String = fetchPageHTML) {
+                fetchHTML: ((URL) async throws -> String)? = nil) {
         self.page = page; self.stop = stop; self.log = log; self.waitForLogin = waitForLogin; self.fetchHTML = fetchHTML
     }
 
@@ -351,6 +402,12 @@ public final class InsidersScraper {
     public func run(_ o: InsidersOptions) async throws -> [InsidersPurchase] {
         let previous = o.fresh ? [] : loadInsidersPurchases(o.jsonURL)
         let saved = Set(previous.map(\.purchaseID))
+        // Pages of only saved purchases end the run only when earlier runs read at least as far back
+        // as this one wants (e.g. not after a run that stopped at a later since date).
+        let progressURL = o.jsonURL.deletingLastPathComponent().appendingPathComponent(insidersProgressName)
+        let earlier = o.fresh ? nil : loadInsidersCoverage(progressURL)
+        let canStopAtSaved = earlier?.covers(o.sinceDate) ?? false
+        var reachedEnd: InsidersCoverage?
         if !previous.isEmpty { log("\(previous.count) purchase(s) saved by an earlier run.") }
 
         log("\nOpening LEGO Insiders Points History...")
@@ -396,15 +453,18 @@ public final class InsidersScraper {
 
             if stop.requested { log("Stopped."); break }
             if onPage.isEmpty { log("(no purchases on this page -- done)"); break }
-            if reachedSince { log("(reached purchases before the since date -- done)"); break }
+            if reachedSince {
+                if let since = o.sinceDate { reachedEnd = .backTo(since) }
+                log("(reached purchases before the since date -- done)"); break
+            }
             if reachedMax || (o.maxPurchases.map { found.count >= $0 } ?? false) { log("(reached the maximum number of purchases -- done)"); break }
-            if !saved.isEmpty, onPage.allSatisfy({ saved.contains($0.purchaseID) }) {
+            if canStopAtSaved, !saved.isEmpty, onPage.allSatisfy({ saved.contains($0.purchaseID) }) {
                 log("(this page only has purchases saved by an earlier run -- done; turn on \"Refetch everything\" to read every page)")
                 break
             }
 
             let firstID = onPage.first?.purchaseID
-            guard await page.clickPageNumber(pageNumber + 1) else { log("(that was the last page)"); break }
+            guard await page.clickPageNumber(pageNumber + 1) else { reachedEnd = .all; log("(that was the last page)"); break }
             var changed = false
             var waited = 0.0
             while waited < o.pageWait {
@@ -418,6 +478,7 @@ public final class InsidersScraper {
             try await page.sleep(o.delay)
         }
 
+        if let reachedEnd { try? saveInsidersCoverage(reachedEnd.union(earlier), to: progressURL) }
         var all = mergeInsidersPurchases(found, previous: previous)
         if o.lookUpSKUs, let cacheURL = o.skuCacheURL, !stop.requested {
             all = try await lookUpSKUs(all, cacheURL: cacheURL, retryNotFound: o.fresh, delay: o.lookupDelay)
@@ -439,20 +500,43 @@ public final class InsidersScraper {
             if stop.requested { log("Stopped -- the other SKUs will be looked up next time."); break }
             try await page.goto(googleSearchURL(forSKU: sku), timeout: 30)
             await page.dismissInterstitials()
-            let text = (try? await page.mainText()) ?? ""
-            if page.currentURL.contains("/sorry/") || text.localizedCaseInsensitiveContains("unusual traffic") {
+            // Google's results can take a moment to show up: look for Brickset links for up to 8 s.
+            var links: [String] = []
+            var linkCount = 0
+            var blocked = false
+            for _ in 0..<16 {
+                let text = (try? await page.mainText()) ?? ""
+                if page.currentURL.contains("/sorry/") || text.localizedCaseInsensitiveContains("unusual traffic") { blocked = true; break }
+                let hrefs = await page.linkHrefs()
+                linkCount = hrefs.count
+                links = bricksetSetLinks(hrefs)
+                if !links.isEmpty || text.contains("did not match any documents") { break }
+                try await page.sleep(0.5)
+            }
+            if blocked {
                 log("Google is asking to check you're not a robot. Stopped looking up SKUs; the other "
                     + "\(skus.count - n) will be looked up next time (or answer Google's check in the browser and run again).")
                 break
             }
             var info: SKUInfo?
-            for link in bricksetSetLinks(await page.linkHrefs()).prefix(3) {
-                guard let url = URL(string: link), let html = try? await fetchHTML(url) else { continue }
+            var tried: [String] = []
+            for link in links.prefix(3) {
+                guard let url = URL(string: link) else { continue }
+                var html = ""
+                if let fetchHTML {
+                    html = (try? await fetchHTML(url)) ?? ""
+                } else if (try? await page.goto(link, timeout: 30)) != nil {
+                    await page.dismissInterstitials()
+                    html = await page.pageHTML()
+                }
                 if let found = parseBricksetSetPage(html, sku: sku, url: link) { info = found; break }
+                tried.append(html.isEmpty ? "\(link) didn't open" : "\(link) doesn't mention it")
             }
             cache[sku] = .some(info)
             try saveSKUCache(cache, to: cacheURL)
-            log("  [\(n + 1)/\(skus.count)] SKU \(sku): " + (info.map { "\($0.itemNumber) \($0.name)" } ?? "not found on Brickset"))
+            let why = links.isEmpty ? "Google showed no Brickset set pages (\(linkCount) links on its page)"
+                : "Google showed \(links.count) Brickset set page(s): " + tried.joined(separator: "; ")
+            log("  [\(n + 1)/\(skus.count)] SKU \(sku): " + (info.map { "\($0.itemNumber) \($0.name)" } ?? "not found -- \(why)"))
             if n + 1 < skus.count { try await page.sleep(delay) }
         }
         return applySKUInfo(purchases, cache)

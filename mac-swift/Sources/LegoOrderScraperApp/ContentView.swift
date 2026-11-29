@@ -78,7 +78,7 @@ struct ContentView: View {
 
                 GroupBox("What to fetch") {
                     VStack(alignment: .leading, spacing: 10) {
-                        Toggle("Only orders placed on or after", isOn: $model.useSinceDate)
+                        Toggle(model.fetchMode == .insiders ? "Only purchases made on or after" : "Only orders placed on or after", isOn: $model.useSinceDate)
                         DatePicker("Since", selection: $model.sinceDate, displayedComponents: .date)
                             .labelsHidden()
                             .disabled(!model.useSinceDate)
@@ -207,7 +207,9 @@ struct ContentView: View {
                 Spacer()
                 Button { model.page.webView.goBack() } label: { Image(systemName: "chevron.left") }
                     .disabled(model.isBusy)
-                Button { model.goToOrdersPage() } label: { Label("My Orders", systemImage: "list.bullet.rectangle") }
+                Button { model.goToStartPage() } label: {
+                    Label(model.fetchMode == .insiders ? "Points History" : "My Orders", systemImage: "list.bullet.rectangle")
+                }
                     .disabled(model.isBusy)
             }
             .buttonStyle(.borderless)

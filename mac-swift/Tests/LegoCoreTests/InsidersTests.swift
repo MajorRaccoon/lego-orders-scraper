@@ -127,6 +127,7 @@ final class FakeInsidersPage: PagedBrowserPage {
         currentURL = blockedByGoogle && url.contains("google.") ? "https://www.google.com/sorry/index" : url
         if !url.contains("google.") { current = 0 }
     }
+    func pageHTML() async -> String { "" }
     func linkHrefs() async -> [String] {
         guard let q = URLComponents(string: currentURL)?.queryItems?.first(where: { $0.name == "q" })?.value else { return [] }
         return searchResults.first { q.contains($0.key) }?.value ?? []
@@ -193,6 +194,30 @@ final class InsidersScraperTests: XCTestCase {
         XCTAssertEqual(page.clicked, [2])
     }
 
+    func testKeepsGoingPastSavedPagesWhenEarlierRunsStoppedAtALaterDate() async throws {
+        let pages = [insidersPage([row(5, "11/05/2026"), row(4, "10/04/2026")]),
+                     insidersPage([row(3, "09/03/2026"), row(2, "08/02/2026")]),
+                     insidersPage([row(1, "07/01/2026")])]
+        // First run: back to 9/1/2026 only (stops on page 2).
+        var first = options()
+        first.sinceDate = SimpleDate.valid(year: 2026, month: 9, day: 1)
+        let page = FakeInsidersPage(pages: pages)
+        _ = try await InsidersScraper(page: page, stop: StopFlag(), log: { _ in }, waitForLogin: {}).run(first)
+        XCTAssertEqual(page.clicked, [2])
+        // Second run, back to 2010: page 1 only has saved purchases, but older ones were never read,
+        // so it keeps going to the last page.
+        var second = options()
+        second.sinceDate = SimpleDate.valid(year: 2010, month: 1, day: 1)
+        page.clicked = []
+        let all = try await InsidersScraper(page: page, stop: StopFlag(), log: { _ in }, waitForLogin: {}).run(second)
+        XCTAssertEqual(all.count, 5)
+        XCTAssertEqual(page.clicked, [2, 3])
+        // Third run: now everything is read, so a page of saved purchases ends it.
+        page.clicked = []
+        _ = try await InsidersScraper(page: page, stop: StopFlag(), log: { _ in }, waitForLogin: {}).run(second)
+        XCTAssertEqual(page.clicked, [])
+    }
+
     func testSinceDateAndMaximum() async throws {
         let pages = [insidersPage([row(5, "11/05/2026"), row(4, "10/04/2026")]),
                      insidersPage([row(3, "09/03/2026"), row(2, "08/02/2026")])]
@@ -235,6 +260,12 @@ final class SKULookupTests: XCTestCase {
         XCTAssertNotNil(parseBricksetSetPage(page, sku: "6590869", url: "u"))     // the EU number too
         XCTAssertNil(parseBricksetSetPage(page, sku: "659087", url: "u"))         // not part of a longer number
         XCTAssertNil(parseBricksetSetPage(page, sku: "6000001", url: "u"))        // a page for another SKU
+        // A page without a LEGO item numbers field that mentions the SKU elsewhere (e.g. in its notes).
+        let noField = "<dl><dt>Number</dt><dd>40775-1</dd><dt>Name</dt><dd>Mini Knight&#39;s Castle</dd>"
+            + "<dt>Notes</dt><dd>Gift with purchase, LEGO item 6000020.</dd></dl>"
+        XCTAssertEqual(parseBricksetSetPage(noField, sku: "6000020", url: "u")?.itemNumber, "40775")
+        XCTAssertEqual(parseBricksetSetPage(noField, sku: "6000020", url: "u")?.name, "Mini Knight's Castle")
+        XCTAssertNil(parseBricksetSetPage(noField, sku: "6000021", url: "u"))
         let amp = bricksetPage(number: "75427-1", name: "Throne Room Duel &amp; A-Wing", itemNumbers: "NA: 6588632")
         XCTAssertEqual(parseBricksetSetPage(amp, sku: "6588632", url: "u")?.name, "Throne Room Duel & A-Wing")
         XCTAssertEqual(decodeHTMLEntities("Vader&#39;s &#x2019;x&rsquo; &lt;b&gt;"), "Vader's \u{2019}x&rsquo; <b>")
@@ -250,7 +281,7 @@ final class SKULookupTests: XCTestCase {
             "https://brickset.com/minifigs/sw0001",
         ])
         XCTAssertEqual(links, ["https://brickset.com/sets/40914-1/Retro-Jukebox", "https://brickset.com/sets/75427-1/SMART-Play"])
-        XCTAssertTrue(googleSearchURL(forSKU: "6590870").hasPrefix("https://www.google.com/search?q=LEGO%206590870%20site:brickset.com"))
+        XCTAssertTrue(googleSearchURL(forSKU: "6590870").hasPrefix("https://www.google.com/search?q=6590870%20site:brickset.com"))
     }
 
     func testCacheAndApplying() throws {
@@ -263,6 +294,10 @@ final class SKULookupTests: XCTestCase {
         XCTAssertEqual(loadSKUCache(url).count, 2)
         XCTAssertEqual(loadSKUCache(url)["6590870"] ?? nil, cache["6590870"] ?? nil)
         XCTAssertTrue(loadSKUCache(url).keys.contains("6000009") && (loadSKUCache(url)["6000009"] ?? nil) == nil)
+        // "Not found" from an older lookup version (no __version) is tried again; found answers stay.
+        try #"{"6590870": {"item_number": "40914", "name": "Retro Jukebox", "url": "u"}, "6000009": null}"#
+            .write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertEqual(Array(loadSKUCache(url).keys), ["6590870"])
 
         let p = InsidersPurchase(purchaseID: "WEB_T100000301", date: "11/21/2026", invoices: [InsidersInvoice(number: "I", points: 0, items: [
             InsidersItem(itemNumber: nil, sku: "6590870", name: nil, points: 0),

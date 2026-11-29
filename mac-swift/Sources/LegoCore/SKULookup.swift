@@ -7,6 +7,8 @@ import Foundation
 // looked up once.
 
 public let skuLookupName = "lego_sku_lookup.json"
+/// Bumped when the lookup gets better: "not found" answers from an older version are tried again.
+public let skuLookupVersion = 2
 
 /// What Brickset says about a SKU: the set number ("40914"), its name and the page it came from.
 public struct SKUInfo: Equatable {
@@ -26,11 +28,12 @@ public func loadSKUCache(_ url: URL) -> SKUCache {
     guard let text = try? String(contentsOf: url, encoding: .utf8), let value = try? JSONParser.parse(text),
           case let .object(pairs) = value else { return [:] }
     var cache: SKUCache = [:]
-    for (sku, v) in pairs {
+    let version = pairs.first { $0.0 == "__version" }?.1.intValue ?? 1
+    for (sku, v) in pairs where sku != "__version" {
         if let number = v["item_number"]?.stringValue, let name = v["name"]?.stringValue {
             cache[sku] = .some(SKUInfo(itemNumber: number, name: name, url: v["url"]?.stringValue ?? ""))
-        } else {
-            cache[sku] = .some(nil)
+        } else if version >= skuLookupVersion {
+            cache[sku] = .some(nil)  // not found by this version (older versions' "not found" are retried)
         }
     }
     return cache
@@ -41,13 +44,13 @@ public func saveSKUCache(_ cache: SKUCache, to url: URL) throws {
         guard let info = cache[sku] ?? nil else { return (sku, .null) }
         return (sku, .object([("item_number", .string(info.itemNumber)), ("name", .string(info.name)), ("url", .string(info.url))]))
     }
-    try atomicWrite(url, text: JSONWriter.write(.object(pairs)))
+    try atomicWrite(url, text: JSONWriter.write(.object([("__version", .int(skuLookupVersion))] + pairs)))
 }
 
 /// The Google search for one SKU.
 public func googleSearchURL(forSKU sku: String) -> String {
     var c = URLComponents(string: "https://www.google.com/search")!
-    c.queryItems = [URLQueryItem(name: "q", value: "LEGO \(sku) site:brickset.com"), URLQueryItem(name: "hl", value: "en")]
+    c.queryItems = [URLQueryItem(name: "q", value: "\(sku) site:brickset.com"), URLQueryItem(name: "hl", value: "en")]
     return c.url!.absoluteString
 }
 
@@ -70,7 +73,8 @@ public func bricksetSetLinks(_ hrefs: [String]) -> [String] {
 }
 
 /// Reads a Brickset set page. Returns the set number (without Brickset's "-1"), the name and
-/// `url`, but only when the page lists `sku` among its LEGO item numbers.
+/// `url`, but only when the page mentions `sku`: in its LEGO item numbers, or anywhere else on the
+/// page (some pages, often gifts with purchase, have no LEGO item numbers field).
 public func parseBricksetSetPage(_ html: String, sku: String, url: String) -> SKUInfo? {
     func field(_ label: String) -> String? {
         guard let g = Rx.search("<dt>\\s*" + Rx.escape(label) + "\\s*</dt>\\s*<dd[^>]*>([\\s\\S]*?)</dd>", html), let raw = g[1]
@@ -78,7 +82,9 @@ public func parseBricksetSetPage(_ html: String, sku: String, url: String) -> SK
         let text = Rx.compile("<[^>]+>").stringByReplacingMatches(in: raw, range: NSRange(location: 0, length: (raw as NSString).length), withTemplate: " ")
         return decodeHTMLEntities(text).components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
     }
-    guard let numbers = field("LEGO item numbers"), Rx.search("(?<!\\d)" + Rx.escape(sku) + "(?!\\d)", numbers) != nil,
+    let mentions = { (text: String) in Rx.search("(?<!\\d)" + Rx.escape(sku) + "(?!\\d)", text) != nil }
+    let pageText = Rx.compile("<[^>]+>").stringByReplacingMatches(in: html, range: NSRange(location: 0, length: (html as NSString).length), withTemplate: " ")
+    guard field("LEGO item numbers").map(mentions) == true || mentions(pageText),
           let number = field("Number"), let name = field("Name"), !number.isEmpty, !name.isEmpty else { return nil }
     let setNumber = Rx.match("^(.+?)-\\d+$", number)?[1] ?? number
     return SKUInfo(itemNumber: setNumber ?? number, name: name, url: url)

@@ -100,7 +100,9 @@ struct ScrapeView: View {
             Button { model.page.webView.goBack() } label: { Image(systemName: "chevron.left") }
                 .disabled(model.isBusy)
                 .accessibilityLabel("Back")
-            Button { model.goToOrdersPage() } label: { Label("My Orders", systemImage: "list.bullet.rectangle") }
+            Button { model.goToStartPage() } label: {
+                    Label(model.fetchMode == .insiders ? "Points History" : "My Orders", systemImage: "list.bullet.rectangle")
+                }
                 .disabled(model.isBusy)
         }
         .font(.callout)
@@ -157,7 +159,7 @@ struct OptionsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("Only orders placed on or after", isOn: $model.useSinceDate)
+                    Toggle(model.fetchMode == .insiders ? "Only purchases made on or after" : "Only orders placed on or after", isOn: $model.useSinceDate)
                     if model.useSinceDate {
                         DatePicker("Since", selection: $model.sinceDate, displayedComponents: .date)
                     }
