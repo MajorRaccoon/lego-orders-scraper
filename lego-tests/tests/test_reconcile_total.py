@@ -13,19 +13,19 @@ def mk(num, total, summary, items=True):
                    "prices": {}, "is_free_gift": False}] if items else [],
         "summary": summary})
 
-a = mk("T517109946", "579.13", {"subtotal": "99.98", "delivery": "0.00", "tax": "7.25", "total": "107.23"})
-b = mk("T517109748", "579.13", {"subtotal": "539.98", "delivery": "0.00", "tax": "39.15", "total": "579.13"})
+a = mk("T100000201", "579.13", {"subtotal": "99.98", "delivery": "0.00", "tax": "7.25", "total": "107.23"})
+b = mk("T100000202", "579.13", {"subtotal": "539.98", "delivery": "0.00", "tax": "39.15", "total": "579.13"})
 with contextlib.redirect_stdout(io.StringIO()) as out:
     assert _reconcile_total(a) is True
     assert _reconcile_total(b) is False
 assert a.total == "107.23" and b.total == "579.13"
-assert "T517109946" in out.getvalue() and "T517109748" not in out.getvalue()
+assert "T100000201" in out.getvalue() and "T100000202" not in out.getvalue()
 print("Wrong list total is corrected from the detail summary; correct one untouched: OK")
 
-a2 = mk("T517109946", "579.13", {"total": "107.23"})
-fresh = [mk("T517109946", "579.13", {}, items=False)]
+a2 = mk("T100000201", "579.13", {"total": "107.23"})
+fresh = [mk("T100000201", "579.13", {}, items=False)]
 with contextlib.redirect_stdout(io.StringIO()):
-    merged = merge_with_existing(fresh, {"T517109946": a2})
+    merged = merge_with_existing(fresh, {"T100000201": a2})
 assert merged[0].total == "107.23", merged[0].total
 print("merge_with_existing re-applies the detail total over the list total: OK")
 

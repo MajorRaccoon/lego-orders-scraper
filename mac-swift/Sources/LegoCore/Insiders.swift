@@ -9,7 +9,7 @@ import Foundation
 //     11/27/2026    WEB_T100000001
 //     Invoice: WEB_5550000001
 //     +1142
-//     SKU: 6491446
+//     SKU: 6000001
 //     +182
 //     Item 75444 AT-RT Attack
 //     +234
@@ -22,7 +22,7 @@ public let insidersCSVName = "lego_insiders_purchases.csv"
 public let insidersHTMLName = "lego_insiders_purchases.html"
 
 /// One line under an invoice: a set ("Item 75444 AT-RT Attack"), a part or bag ("Item BRICK 1X3
-/// SKU: 362201"), or just LEGO's article number ("SKU: 6491446"), with the points it earned.
+/// SKU: 362201"), or just LEGO's article number ("SKU: 6000001"), with the points it earned.
 public struct InsidersItem: Equatable {
     public var itemNumber: String?
     public var sku: String?
@@ -64,7 +64,7 @@ public struct InsidersInvoice: Equatable {
 }
 
 public struct InsidersPurchase: Equatable {
-    /// As shown: "WEB_T524067839" (an online order) or "LBR_20261115_0139_1_LEGO0069088698" (a LEGO Store).
+    /// As shown: "WEB_T100000101" (an online order) or "LBR_20261115_0001_1_LEGO0000000001" (a LEGO Store).
     public var purchaseID: String
     /// As shown: "11/27/2026".
     public var date: String
@@ -74,7 +74,7 @@ public struct InsidersPurchase: Equatable {
         self.purchaseID = purchaseID; self.date = date; self.invoices = invoices
     }
 
-    /// The LEGO.com order number of an online purchase ("T524067839"), else nil.
+    /// The LEGO.com order number of an online purchase ("T100000101"), else nil.
     public var orderNumber: String? { Rx.search("(T\\d{6,12})", purchaseID)?[1] ?? nil }
 
     public var channel: String {

@@ -244,15 +244,15 @@ final class ParserTests: XCTestCase {
     }
 
     func testReconcileTotal() {
-        var a = mk("T517109946", items: 1, total: "579.13", summary: OrderedStrings([("total", "107.23")]))
-        var b = mk("T517109748", items: 1, total: "579.13", summary: OrderedStrings([("total", "579.13")]))
+        var a = mk("T100000201", items: 1, total: "579.13", summary: OrderedStrings([("total", "107.23")]))
+        var b = mk("T100000202", items: 1, total: "579.13", summary: OrderedStrings([("total", "579.13")]))
         var logged: [String] = []
         XCTAssertTrue(reconcileTotal(&a) { logged.append($0) })
         XCTAssertFalse(reconcileTotal(&b) { logged.append($0) })
         XCTAssertEqual(a.total, "107.23"); XCTAssertEqual(b.total, "579.13")
-        XCTAssertEqual(logged.count, 1); XCTAssertTrue(logged[0].contains("T517109946"))
+        XCTAssertEqual(logged.count, 1); XCTAssertTrue(logged[0].contains("T100000201"))
 
-        let merged = mergeWithExisting([mk("T517109946", total: "579.13")], [("T517109946", a)])
+        let merged = mergeWithExisting([mk("T100000201", total: "579.13")], [("T100000201", a)])
         XCTAssertEqual(merged[0].total, "107.23")
         var c = mk("T1", total: "5.00")
         XCTAssertFalse(reconcileTotal(&c)); XCTAssertEqual(c.total, "5.00")
