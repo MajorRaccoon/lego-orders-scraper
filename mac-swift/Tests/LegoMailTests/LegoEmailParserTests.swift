@@ -664,7 +664,27 @@ final class LegoEmailParserTests: XCTestCase {
     }
 
     func testItemNumbersFromPictureNames() {
-        func line(_ name: String) -> LegoOrderLine {
+        func line(_ name: String, free: Bool = false) -> LegoOrderLine {
+            LegoOrderLine(name: name, itemNumber: nil, customID: nil, quantity: 1, prices: emptyPrices(),
+                          isFreeGift: free, isPiece: false, isGiftCard: false, status: nil, trackingNumber: nil)
+        }
+        // Two sets with two pictures: which picture is which isn't certain, so no numbers
+        // (a real order's two sets came out swapped).
+        let two = """
+        <table><tr><td><img src="https://example.invalid/img/75427_Prod.png"></td><td>The Razor Crest</td></tr>
+        <tr><td><img src="https://example.invalid/img/75447_Prod.png"></td><td>SMART Play: Throne Room Duel</td></tr></table>
+        """
+        XCTAssertEqual(itemNumbersFromPictures([line("The Razor Crest"), line("SMART Play: Throne Room Duel")], html: two).map(\.itemNumber), [nil, nil])
+        // One set (plus a free gift) and one numbered picture: certain.
+        let one = """
+        <img src="https://example.invalid/logo.png"><img src="https://example.invalid/img/75447_Prod.png" alt="">
+        <p>The Razor Crest</p><img src="https://example.invalid/img/gift.png"><p>Retro Jukebox</p>
+        """
+        XCTAssertEqual(itemNumbersFromPictures([line("The Razor Crest"), line("Retro Jukebox", free: true)], html: one).map(\.itemNumber), ["75447", nil])
+        XCTAssertEqual(itemNumbersFromPictures([line("The Razor Crest")], html: "<p>The Razor Crest</p>").map(\.itemNumber), [nil])
+    }
+
+    func line(_ name: String) -> LegoOrderLine {
             LegoOrderLine(name: name, itemNumber: nil, customID: nil, quantity: 1, prices: emptyPrices(),
                           isFreeGift: false, isPiece: false, isGiftCard: false, status: nil, trackingNumber: nil)
         }
