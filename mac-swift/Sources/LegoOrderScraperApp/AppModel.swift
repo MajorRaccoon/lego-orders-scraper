@@ -7,6 +7,8 @@ import SwiftUI
 @MainActor
 final class AppModel: ObservableObject {
     enum Phase { case idle, running, waitingForLogin, stopping }
+    /// What a run fetches: the order history, or the LEGO Insiders Points History purchases.
+    enum FetchMode: String { case orders, insiders }
 
     struct LogLine: Identifiable { let id: Int; let text: String }
 
@@ -26,6 +28,8 @@ final class AppModel: ObservableObject {
     @Published var loadMoreDelay: Double { didSet { defaults.set(loadMoreDelay, forKey: "loadMoreDelay") } }
     @Published var loadMoreFinalWait: Double { didSet { defaults.set(loadMoreFinalWait, forKey: "loadMoreFinalWait") } }
     @Published var savePageText: Bool { didSet { defaults.set(savePageText, forKey: "savePageText") } }
+    @Published var lookUpSKUs: Bool { didSet { defaults.set(lookUpSKUs, forKey: "lookUpSKUs") } }
+    @Published var fetchMode: FetchMode { didSet { defaults.set(fetchMode.rawValue, forKey: "fetchMode"); refreshFiles() } }
     /// Where the JSON, CSV and HTML files are saved ("Save files to"). Defaults to dataDir.
     @Published var outputDir: URL {
         didSet {
@@ -46,9 +50,9 @@ final class AppModel: ObservableObject {
     static let defaultDataDir: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("LEGO Order Scraper", isDirectory: true)
     let dataDir = AppModel.defaultDataDir
-    var jsonURL: URL { outputDir.appendingPathComponent("lego_orders.json") }
-    var csvURL: URL { outputDir.appendingPathComponent("lego_orders.csv") }
-    var htmlURL: URL { outputDir.appendingPathComponent("lego_orders.html") }
+    var jsonURL: URL { outputDir.appendingPathComponent(fetchMode == .insiders ? insidersJSONName : "lego_orders.json") }
+    var csvURL: URL { outputDir.appendingPathComponent(fetchMode == .insiders ? insidersCSVName : "lego_orders.csv") }
+    var htmlURL: URL { outputDir.appendingPathComponent(fetchMode == .insiders ? insidersHTMLName : "lego_orders.html") }
     var isDefaultOutputDir: Bool { outputDir.standardizedFileURL.path == dataDir.standardizedFileURL.path }
     /// The folder for display, with the home folder shortened to "~".
     var outputDirDisplay: String {
@@ -70,6 +74,8 @@ final class AppModel: ObservableObject {
         loadMoreDelay = d.object(forKey: "loadMoreDelay") as? Double ?? 1.2
         loadMoreFinalWait = d.object(forKey: "loadMoreFinalWait") as? Double ?? 5.0
         savePageText = d.object(forKey: "savePageText") as? Bool ?? false
+        fetchMode = d.string(forKey: "fetchMode").flatMap(FetchMode.init(rawValue:)) ?? .orders
+        lookUpSKUs = d.object(forKey: "lookUpSKUs") as? Bool ?? true
         outputDir = d.string(forKey: "outputDir").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? AppModel.defaultDataDir
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
         renameOldCSV(csvURL)
@@ -121,6 +127,7 @@ final class AppModel: ObservableObject {
             status = "Can't use the folder \(outputDirDisplay): \(error.localizedDescription) Choose another one."
             return
         }
+        if fetchMode == .insiders { startInsiders(maxPurchases: maxOrders); return }
         var o = ScrapeOptions(jsonURL: jsonURL, csvURL: csvURL, htmlURL: makeHTML ? htmlURL : nil)
         o.maxOrders = maxOrders
         o.sinceDate = useSinceDate ? SimpleDate(sinceDate) : nil
@@ -166,6 +173,52 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// A run in "Insiders points" mode: reads every Points History page (newest first).
+    private func startInsiders(maxPurchases: Int?) {
+        var o = InsidersOptions(jsonURL: jsonURL, csvURL: csvURL, htmlURL: makeHTML ? htmlURL : nil)
+        o.maxPurchases = maxPurchases
+        o.lookUpSKUs = lookUpSKUs
+        o.skuCacheURL = outputDir.appendingPathComponent(skuLookupName)
+        o.sinceDate = useSinceDate ? SimpleDate(sinceDate) : nil
+        o.fresh = fresh
+        o.delay = max(0, delay)
+
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        page.debugDir = savePageText ? dataDir.appendingPathComponent("page-text/\(stamp)") : nil
+        stopFlag = StopFlag()
+        log = []
+        phase = .running
+        status = "Running..."
+        writeToLogFile("\n===== \(stamp) =====\n")
+        append("LEGO Order Scraper (native) v\(legoSwiftVersion) -- LEGO Insiders points")
+        append(o.sinceDate.map { "Since date: \($0) (turn off \"Only orders since\" for every purchase)" }
+               ?? "Since date: none (reading every purchase)")
+
+        let scraper = InsidersScraper(page: page, stop: stopFlag, log: { [weak self] in self?.append($0) },
+                                      waitForLogin: { [weak self] in try await self?.waitForUserLogin() })
+        task = Task { [weak self] in
+            let activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleSystemSleepDisabled], reason: "Fetching LEGO Insiders purchases")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+            do {
+                let purchases = try await scraper.run(o)
+                let points = purchases.reduce(0) { $0 + $1.points }
+                self?.status = self?.stopFlag.requested == true
+                    ? "Stopped. What was read is saved; click Start to continue."
+                    : "Done: \(purchases.count) purchase(s), \(points) points."
+            } catch is CancellationError {
+                self?.status = "Stopped. What was read is saved; click Start to continue."
+            } catch {
+                self?.append("\nERROR: \(error)")
+                self?.status = "Something went wrong: \(error)"
+            }
+            self?.phase = .idle
+            self?.task = nil
+            self?.fresh = false
+            self?.refreshFiles()
+        }
+    }
+
     /// Called by the scraper when LEGO.com shows us signed out. Returns once the user has
     /// clicked "I've logged in, continue", or we can see their order list.
     private func waitForUserLogin() async throws {
@@ -175,8 +228,9 @@ final class AppModel: ObservableObject {
         defer { if phase == .waitingForLogin { phase = .running; status = "Running..." } }
         while !loginConfirmed {
             try await Task.sleep(nanoseconds: 1_000_000_000)
-            if page.currentURL.contains("/member/orders"), await !page.isSignedOut(),
-               let text = try? await page.mainText(), text.contains("Order Number:") {
+            if page.currentURL.contains("/member/orders") || page.currentURL.contains("/insiders/account"),
+               await !page.isSignedOut(), let text = try? await page.mainText(),
+               text.contains("Order Number:") || text.contains("Points History") {
                 append("Signed in -- continuing.")
                 return
             }

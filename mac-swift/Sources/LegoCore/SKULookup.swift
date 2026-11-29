@@ -1,0 +1,149 @@
+import Foundation
+
+// Points History lines like "SKU: 6590870" have no set number or name. Brickset lists each set's
+// LEGO item numbers ("NA: 6590870 / EU: 6590869"), so: search Google for "LEGO 6590870
+// site:brickset.com", open the Brickset set pages it finds, and take the set number and name
+// from the one that lists that SKU. Answers are kept in lego_sku_lookup.json, so each SKU is
+// looked up once.
+
+public let skuLookupName = "lego_sku_lookup.json"
+
+/// What Brickset says about a SKU: the set number ("40914"), its name and the page it came from.
+public struct SKUInfo: Equatable {
+    public var itemNumber: String
+    public var name: String
+    public var url: String
+
+    public init(itemNumber: String, name: String, url: String) {
+        self.itemNumber = itemNumber; self.name = name; self.url = url
+    }
+}
+
+/// SKU -> what was found, or nil when it was looked up and nothing was found.
+public typealias SKUCache = [String: SKUInfo?]
+
+public func loadSKUCache(_ url: URL) -> SKUCache {
+    guard let text = try? String(contentsOf: url, encoding: .utf8), let value = try? JSONParser.parse(text),
+          case let .object(pairs) = value else { return [:] }
+    var cache: SKUCache = [:]
+    for (sku, v) in pairs {
+        if let number = v["item_number"]?.stringValue, let name = v["name"]?.stringValue {
+            cache[sku] = .some(SKUInfo(itemNumber: number, name: name, url: v["url"]?.stringValue ?? ""))
+        } else {
+            cache[sku] = .some(nil)
+        }
+    }
+    return cache
+}
+
+public func saveSKUCache(_ cache: SKUCache, to url: URL) throws {
+    let pairs = cache.keys.sorted().map { sku -> (String, JSONValue) in
+        guard let info = cache[sku] ?? nil else { return (sku, .null) }
+        return (sku, .object([("item_number", .string(info.itemNumber)), ("name", .string(info.name)), ("url", .string(info.url))]))
+    }
+    try atomicWrite(url, text: JSONWriter.write(.object(pairs)))
+}
+
+/// The Google search for one SKU.
+public func googleSearchURL(forSKU sku: String) -> String {
+    var c = URLComponents(string: "https://www.google.com/search")!
+    c.queryItems = [URLQueryItem(name: "q", value: "LEGO \(sku) site:brickset.com"), URLQueryItem(name: "hl", value: "en")]
+    return c.url!.absoluteString
+}
+
+/// The Brickset set pages among a results page's links, in order, without repeats. Google's own
+/// redirect links ("/url?q=https://brickset.com/...") are followed.
+public func bricksetSetLinks(_ hrefs: [String]) -> [String] {
+    var out: [String] = []
+    for href in hrefs {
+        var link = href
+        if let c = URLComponents(string: href), c.path == "/url",
+           let target = c.queryItems?.first(where: { $0.name == "q" || $0.name == "url" })?.value {
+            link = target
+        }
+        guard let g = Rx.match("^https?://(?:www\\.)?brickset\\.com(/sets/[0-9A-Za-z]+-\\d+(?:/[^?#]*)?)", link), let path = g[1]
+        else { continue }
+        let clean = "https://brickset.com" + path
+        if !out.contains(clean) { out.append(clean) }
+    }
+    return out
+}
+
+/// Reads a Brickset set page. Returns the set number (without Brickset's "-1"), the name and
+/// `url`, but only when the page lists `sku` among its LEGO item numbers.
+public func parseBricksetSetPage(_ html: String, sku: String, url: String) -> SKUInfo? {
+    func field(_ label: String) -> String? {
+        guard let g = Rx.search("<dt>\\s*" + Rx.escape(label) + "\\s*</dt>\\s*<dd[^>]*>([\\s\\S]*?)</dd>", html), let raw = g[1]
+        else { return nil }
+        let text = Rx.compile("<[^>]+>").stringByReplacingMatches(in: raw, range: NSRange(location: 0, length: (raw as NSString).length), withTemplate: " ")
+        return decodeHTMLEntities(text).components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+    guard let numbers = field("LEGO item numbers"), Rx.search("(?<!\\d)" + Rx.escape(sku) + "(?!\\d)", numbers) != nil,
+          let number = field("Number"), let name = field("Name"), !number.isEmpty, !name.isEmpty else { return nil }
+    let setNumber = Rx.match("^(.+?)-\\d+$", number)?[1] ?? number
+    return SKUInfo(itemNumber: setNumber ?? number, name: name, url: url)
+}
+
+/// "&amp;", "&#39;", "&#x2019;" and the like, for text taken from HTML.
+func decodeHTMLEntities(_ s: String) -> String {
+    guard s.contains("&") else { return s }
+    let named = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " ", "trade": "\u{2122}", "reg": "\u{00AE}"]
+    let ns = s as NSString
+    var out = ""
+    var last = 0
+    for m in Rx.compile("&(#x[0-9A-Fa-f]+|#\\d+|[A-Za-z]+);").matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+        out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+        let code = ns.substring(with: m.range(at: 1))
+        var replacement: String?
+        if code.hasPrefix("#x"), let v = UInt32(code.dropFirst(2), radix: 16), let u = Unicode.Scalar(v) { replacement = String(Character(u)) }
+        else if code.hasPrefix("#"), let v = UInt32(code.dropFirst()), let u = Unicode.Scalar(v) { replacement = String(Character(u)) }
+        else { replacement = named[code] }
+        out += replacement ?? ns.substring(with: m.range)
+        last = m.range.location + m.range.length
+    }
+    return out + ns.substring(from: last)
+}
+
+/// Items with only a SKU (no set number or name) get the set number, name and Brickset page
+/// from the lookup answers.
+public func applySKUInfo(_ purchases: [InsidersPurchase], _ cache: SKUCache) -> [InsidersPurchase] {
+    purchases.map { p in
+        var p = p
+        for i in p.invoices.indices {
+            for j in p.invoices[i].items.indices {
+                let item = p.invoices[i].items[j]
+                guard let sku = item.sku, item.itemNumber == nil, item.name == nil, let info = cache[sku] ?? nil else { continue }
+                p.invoices[i].items[j].itemNumber = info.itemNumber
+                p.invoices[i].items[j].name = info.name
+                p.invoices[i].items[j].bricksetURL = info.url
+            }
+        }
+        return p
+    }
+}
+
+/// The SKUs that still need a lookup: only-a-SKU lines, not asked before (or, with `retryNotFound`,
+/// asked before without an answer). In order of first appearance.
+public func skusToLookUp(_ purchases: [InsidersPurchase], _ cache: SKUCache, retryNotFound: Bool) -> [String] {
+    var out: [String] = []
+    for item in purchases.flatMap(\.items) {
+        guard let sku = item.sku, item.itemNumber == nil, item.name == nil, !out.contains(sku) else { continue }
+        if let known = cache[sku] {
+            if known != nil || !retryNotFound { continue }
+        }
+        out.append(sku)
+    }
+    return out
+}
+
+/// Downloads a page's HTML (Brickset set pages), presenting as Safari.
+public func fetchPageHTML(_ url: URL) async throws -> String {
+    var request = URLRequest(url: url, timeoutInterval: 30)
+    request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+                     forHTTPHeaderField: "User-Agent")
+    let (data, response) = try await URLSession.shared.data(for: request)
+    if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+        throw ScraperError("\(url.host ?? "page") answered \(http.statusCode)")
+    }
+    return String(decoding: data, as: UTF8.self)
+}

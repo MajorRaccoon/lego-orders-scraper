@@ -47,6 +47,12 @@ struct ScrapeView: View {
 
     @ViewBuilder private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Picker("Fetch", selection: $model.fetchMode) {
+                Text("Orders").tag(OrdersModel.FetchMode.orders)
+                Text("Insiders points").tag(OrdersModel.FetchMode.insiders)
+            }
+            .pickerStyle(.segmented)
+            .disabled(model.isBusy)
             switch model.phase {
             case .idle:
                 Button { model.start() } label: {
@@ -165,10 +171,14 @@ struct OptionsView: View {
                     }
                     Toggle("Refetch everything", isOn: $model.fresh)
                     Toggle("Leave out tracking numbers", isOn: $model.leaveOutTracking)
+                        .disabled(model.fetchMode == .insiders)
+                    if model.fetchMode == .insiders {
+                        Toggle("Look up SKUs on Brickset (via Google)", isOn: $model.lookUpSKUs)
+                    }
                 } header: {
                     Text("What to fetch")
                 } footer: {
-                    Text("Normally orders fetched before are kept and only new detail is fetched. \"Refetch everything\" ignores that, for the next run only.")
+                    Text("Normally orders fetched before are kept and only new detail is fetched. \"Refetch everything\" ignores that, for the next run only. In Insiders points mode, \"Look up SKUs\" searches Google for each new SKU and adds its set number and name from brickset.com.")
                 }
 
                 Section("Advanced") {

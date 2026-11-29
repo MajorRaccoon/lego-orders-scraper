@@ -11,7 +11,7 @@ import UIKit
 /// Logins are kept in WebKit's normal website-data store, so you stay signed in between runs.
 /// Shared by the Mac app and the iPhone/iPad app.
 @MainActor
-public final class WebKitPage: NSObject, BrowserPage, WKNavigationDelegate, WKUIDelegate {
+public final class WebKitPage: NSObject, PagedBrowserPage, WKNavigationDelegate, WKUIDelegate {
     public let webView: WKWebView
     /// When set, every page text the scraper reads is also saved here (troubleshooting).
     public var debugDir: URL?
@@ -163,6 +163,53 @@ public final class WebKitPage: NSObject, BrowserPage, WKNavigationDelegate, WKUI
     }
 
     public var currentURL: String { webView.url?.absoluteString ?? "" }
+
+    // MARK: PagedBrowserPage (Insiders Points History)
+
+    /// Clicks the last visible control whose text is exactly `n` (the page buttons are at the
+    /// bottom of the page), or else a "next page" control.
+    public func clickPageNumber(_ n: Int) async -> Bool {
+        await jsBool("""
+        var want = '\(n)';
+        var isPage = function(el) {
+          var text = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+          var label = (el.getAttribute('aria-label') || '').toLowerCase().replace(/\\s+/g, ' ').trim();
+          return text === want || label === want || label === 'page ' + want || label === 'go to page ' + want;
+        };
+        var exact = function(sel) { return __all(sel).filter(isPage); };
+        var hits = exact('a, button, [role="button"], [role="link"]');
+        if (!hits.length) hits = exact('li, span');
+        var el = hits[hits.length - 1];
+        if (!el) {
+          el = __all('a, button, [role="button"]').filter(function(e){
+            var l = ((e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('title') || '')).toLowerCase();
+            return l.indexOf('next') >= 0;
+          }).pop();
+        }
+        if (!el) return false;
+        el.scrollIntoView({block: 'center'});
+        el.click();
+        return true;
+        """)
+    }
+
+    /// The address of every link on the page (search results), in page order.
+    public func linkHrefs() async -> [String] {
+        let result = try? await js("return Array.prototype.slice.call(document.querySelectorAll('a[href]')).map(function(a){ return a.href; });")
+        return (result as? [String]) ?? (result as? [Any])?.compactMap { $0 as? String } ?? []
+    }
+
+    /// Clicks the first visible tab, button or link whose text is `label` (case doesn't matter).
+    public func clickLabel(_ label: String) async -> Bool {
+        let quoted = label.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+        return await jsBool("""
+        var want = '\(quoted)'.toLowerCase();
+        var el = __all('[role="tab"], button, [role="button"], a').find(function(e){ return __name(e).toLowerCase() === want; });
+        if (!el) return false;
+        el.click();
+        return true;
+        """)
+    }
 
     /// Sign out of LEGO.com in the built-in browser by deleting all saved website data.
     public func forgetLogin() async {

@@ -37,6 +37,21 @@ struct ContentView: View {
                     Text("Downloads your own LEGO.com order history.").font(.callout).foregroundStyle(.secondary)
                 }
 
+                VStack(alignment: .leading, spacing: 6) {
+                    Picker("Fetch", selection: $model.fetchMode) {
+                        Text("Orders").tag(AppModel.FetchMode.orders)
+                        Text("Insiders points").tag(AppModel.FetchMode.insiders)
+                    }
+                    .pickerStyle(.segmented)
+                    Text(model.fetchMode == .insiders
+                         ? "Every purchase in your LEGO Insiders Points History, online and in LEGO Stores, with the points each item earned (no prices). Saved as lego_insiders_purchases.*."
+                         : "Your LEGO.com order history with every item and price. Saved as lego_orders.*.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .disabled(model.isBusy)
+
                 GroupBox("Save files to") {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(model.outputDirDisplay)
@@ -79,6 +94,11 @@ struct ContentView: View {
                         Toggle("Also make an HTML report", isOn: $model.makeHTML)
                         Toggle("Leave out tracking numbers", isOn: $model.leaveOutTracking)
                             .help("Tracking numbers are left blank in the JSON, CSV and HTML files.")
+                            .disabled(model.fetchMode == .insiders)
+                        if model.fetchMode == .insiders {
+                            Toggle("Look up SKUs on Brickset (via Google)", isOn: $model.lookUpSKUs)
+                                .help("For purchase lines with only a SKU, searches Google for \"LEGO <SKU>\" on brickset.com and adds the set number and name. Each SKU is looked up once (kept in lego_sku_lookup.json).")
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)
