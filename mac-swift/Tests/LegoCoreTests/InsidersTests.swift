@@ -256,8 +256,9 @@ final class SKULookupTests: XCTestCase {
     func testCacheAndApplying() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("sku-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
-        let cache: SKUCache = ["6590870": .some(SKUInfo(itemNumber: "40914", name: "Retro Jukebox", url: "https://brickset.com/sets/40914-1")),
-                               "6000009": .some(nil)]
+        // A dictionary literal keeps a key whose value is nil: "6000009" was looked up and not found.
+        let cache: SKUCache = ["6590870": SKUInfo(itemNumber: "40914", name: "Retro Jukebox", url: "https://brickset.com/sets/40914-1"),
+                               "6000009": nil]
         try saveSKUCache(cache, to: url)
         XCTAssertEqual(loadSKUCache(url).count, 2)
         XCTAssertEqual(loadSKUCache(url)["6590870"] ?? nil, cache["6590870"] ?? nil)
