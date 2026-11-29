@@ -117,9 +117,20 @@ final class FakeInsidersPage: PagedBrowserPage {
     var current = 0
     var signedOut = false
     var clicked: [Int] = []
+    /// Google results for each SKU: the links on the results page.
+    var searchResults: [String: [String]] = [:]
+    var blockedByGoogle = false
+    var currentURL = ""
     init(pages: [String]) { self.pages = pages }
 
-    func goto(_ url: String, timeout: Double) async throws { current = 0 }
+    func goto(_ url: String, timeout: Double) async throws {
+        currentURL = blockedByGoogle && url.contains("google.") ? "https://www.google.com/sorry/index" : url
+        if !url.contains("google.") { current = 0 }
+    }
+    func linkHrefs() async -> [String] {
+        guard let q = URLComponents(string: currentURL)?.queryItems?.first(where: { $0.name == "q" })?.value else { return [] }
+        return searchResults.first { q.contains($0.key) }?.value ?? []
+    }
     func dismissInterstitials() async {}
     func isSignedOut() async -> Bool { signedOut }
     func mainText() async throws -> String { pages[current] }
@@ -194,5 +205,128 @@ final class InsidersScraperTests: XCTestCase {
         var m = options(); m.fresh = true; m.maxPurchases = 3
         let most = try await InsidersScraper(page: FakeInsidersPage(pages: pages), stop: StopFlag(), log: { _ in }, waitForLogin: {}).run(m)
         XCTAssertEqual(most.count, 3)
+    }
+}
+
+
+/// A Brickset set page, cut down to the fields the app reads (structure as on brickset.com).
+func bricksetPage(number: String, name: String, itemNumbers: String) -> String {
+    """
+    <html><head><title>LEGO \(number) | Brickset</title></head><body><section class="featurebox"><dl>
+    <dt>Number</dt>
+    <dd>\(number)</dd>
+    <dt>Name</dt>
+    <dd>\(name)</dd>
+    <dt>Theme</dt>
+    <dd><a href="/sets/theme-Promotional">Promotional</a></dd>
+    <dt>Barcodes</dt>
+    <dd>UPC: 673419426466<br/>EAN: 5702018071939</dd>
+    <dt>LEGO item numbers</dt>
+    <dd>\(itemNumbers)</dd>
+    </dl></section></body></html>
+    """
+}
+
+final class SKULookupTests: XCTestCase {
+    func testReadsBricksetSetPages() {
+        let page = bricksetPage(number: "40914-1", name: "Retro Jukebox", itemNumbers: "NA: 6590870<br/>EU: 6590869")
+        let info = parseBricksetSetPage(page, sku: "6590870", url: "https://brickset.com/sets/40914-1/Retro-Jukebox")
+        XCTAssertEqual(info, SKUInfo(itemNumber: "40914", name: "Retro Jukebox", url: "https://brickset.com/sets/40914-1/Retro-Jukebox"))
+        XCTAssertNotNil(parseBricksetSetPage(page, sku: "6590869", url: "u"))     // the EU number too
+        XCTAssertNil(parseBricksetSetPage(page, sku: "659087", url: "u"))         // not part of a longer number
+        XCTAssertNil(parseBricksetSetPage(page, sku: "6000001", url: "u"))        // a page for another SKU
+        let amp = bricksetPage(number: "75427-1", name: "Throne Room Duel &amp; A-Wing", itemNumbers: "NA: 6588632")
+        XCTAssertEqual(parseBricksetSetPage(amp, sku: "6588632", url: "u")?.name, "Throne Room Duel & A-Wing")
+        XCTAssertEqual(decodeHTMLEntities("Vader&#39;s &#x2019;x&rsquo; &lt;b&gt;"), "Vader's \u{2019}x&rsquo; <b>")
+    }
+
+    func testFindsBricksetLinksInSearchResults() {
+        let links = bricksetSetLinks([
+            "https://www.google.com/preferences",
+            "https://brickset.com/sets/40914-1/Retro-Jukebox",
+            "https://www.google.com/url?q=https://brickset.com/sets/40914-1/Retro-Jukebox&sa=U",
+            "https://www.brickset.com/sets/75427-1/SMART-Play?x=1#top",
+            "https://brickset.com/sets/theme-Promotional",
+            "https://brickset.com/minifigs/sw0001",
+        ])
+        XCTAssertEqual(links, ["https://brickset.com/sets/40914-1/Retro-Jukebox", "https://brickset.com/sets/75427-1/SMART-Play"])
+        XCTAssertTrue(googleSearchURL(forSKU: "6590870").hasPrefix("https://www.google.com/search?q=LEGO%206590870%20site:brickset.com"))
+    }
+
+    func testCacheAndApplying() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("sku-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let cache: SKUCache = ["6590870": .some(SKUInfo(itemNumber: "40914", name: "Retro Jukebox", url: "https://brickset.com/sets/40914-1")),
+                               "6000009": .some(nil)]
+        try saveSKUCache(cache, to: url)
+        XCTAssertEqual(loadSKUCache(url).count, 2)
+        XCTAssertEqual(loadSKUCache(url)["6590870"] ?? nil, cache["6590870"] ?? nil)
+        XCTAssertTrue(loadSKUCache(url).keys.contains("6000009") && (loadSKUCache(url)["6000009"] ?? nil) == nil)
+
+        let p = InsidersPurchase(purchaseID: "WEB_T100000301", date: "11/21/2026", invoices: [InsidersInvoice(number: "I", points: 0, items: [
+            InsidersItem(itemNumber: nil, sku: "6590870", name: nil, points: 0),
+            InsidersItem(itemNumber: nil, sku: "6000009", name: nil, points: 0),
+            InsidersItem(itemNumber: nil, sku: "6000010", name: "BRICK 1X3", points: 0),   // a part: not looked up
+            InsidersItem(itemNumber: nil, sku: "6000011", name: nil, points: 0),
+        ])])
+        XCTAssertEqual(skusToLookUp([p], cache, retryNotFound: false), ["6000011"])
+        XCTAssertEqual(skusToLookUp([p], cache, retryNotFound: true), ["6000009", "6000011"])
+        let applied = applySKUInfo([p], cache)[0].items
+        XCTAssertEqual(applied.map(\.itemNumber), ["40914", nil, nil, nil])
+        XCTAssertEqual(applied.map(\.name), ["Retro Jukebox", nil, "BRICK 1X3", nil])
+        XCTAssertEqual(applied[0].bricksetURL, "https://brickset.com/sets/40914-1")
+    }
+}
+
+@MainActor
+final class SKULookupScraperTests: XCTestCase {
+    func testLooksUpEachSKUOnceAndStopsWhenGoogleBlocks() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("skus-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let row = """
+        11/21/2026\tWEB_T100000301\t
+        Invoice: WEB_5550000301
+        +5720
+        SKU: 6590870
+        +0
+        SKU: 6000009
+        +0
+        Item 75427 SMART Play: Throne Room Duel & A-Wing
+        +4160
+
+        """
+        let page = FakeInsidersPage(pages: [insidersPage([row])])
+        page.searchResults = ["6590870": ["https://www.google.com/url?q=https://brickset.com/sets/40914-1/Retro-Jukebox&sa=U"],
+                              "6000009": ["https://brickset.com/sets/99999-1/Other-Set"]]
+        var fetched: [String] = []
+        let fetch: (URL) async throws -> String = { url in
+            fetched.append(url.absoluteString)
+            return url.absoluteString.contains("40914")
+                ? bricksetPage(number: "40914-1", name: "Retro Jukebox", itemNumbers: "NA: 6590870<br/>EU: 6590869")
+                : bricksetPage(number: "99999-1", name: "Other Set", itemNumbers: "NA: 6111111")
+        }
+        var o = InsidersOptions(jsonURL: tmp.appendingPathComponent(insidersJSONName), csvURL: tmp.appendingPathComponent(insidersCSVName),
+                                htmlURL: tmp.appendingPathComponent(insidersHTMLName))
+        o.delay = 0; o.pageWait = 1; o.lookupDelay = 0
+        o.lookUpSKUs = true; o.skuCacheURL = tmp.appendingPathComponent(skuLookupName)
+        let all = try await InsidersScraper(page: page, stop: StopFlag(), log: { _ in }, waitForLogin: {}, fetchHTML: fetch).run(o)
+        let items = all[0].items
+        XCTAssertEqual(items.map(\.itemNumber), ["40914", nil, "75427"])
+        XCTAssertEqual(items.map(\.name), ["Retro Jukebox", nil, "SMART Play: Throne Room Duel & A-Wing"])
+        XCTAssertEqual(fetched, ["https://brickset.com/sets/40914-1/Retro-Jukebox", "https://brickset.com/sets/99999-1/Other-Set"])
+        let csv = try String(contentsOf: o.csvURL, encoding: .utf8)
+        XCTAssertTrue(csv.contains(",40914,6590870,Retro Jukebox,0,https://brickset.com/sets/40914-1/Retro-Jukebox"))
+
+        // Next run: both SKUs were asked already, so no searches; with Google blocking, it stops cleanly.
+        fetched = []
+        _ = try await InsidersScraper(page: page, stop: StopFlag(), log: { _ in }, waitForLogin: {}, fetchHTML: fetch).run(o)
+        XCTAssertTrue(fetched.isEmpty)
+        var log: [String] = []
+        page.blockedByGoogle = true
+        o.fresh = true  // retries the SKU that wasn't found
+        _ = try await InsidersScraper(page: page, stop: StopFlag(), log: { log.append($0) }, waitForLogin: {}, fetchHTML: fetch).run(o)
+        XCTAssertTrue(log.contains { $0.contains("not a robot") })
+        XCTAssertTrue(fetched.isEmpty)
     }
 }

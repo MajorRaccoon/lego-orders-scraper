@@ -28,6 +28,7 @@ final class AppModel: ObservableObject {
     @Published var loadMoreDelay: Double { didSet { defaults.set(loadMoreDelay, forKey: "loadMoreDelay") } }
     @Published var loadMoreFinalWait: Double { didSet { defaults.set(loadMoreFinalWait, forKey: "loadMoreFinalWait") } }
     @Published var savePageText: Bool { didSet { defaults.set(savePageText, forKey: "savePageText") } }
+    @Published var lookUpSKUs: Bool { didSet { defaults.set(lookUpSKUs, forKey: "lookUpSKUs") } }
     @Published var fetchMode: FetchMode { didSet { defaults.set(fetchMode.rawValue, forKey: "fetchMode"); refreshFiles() } }
     /// Where the JSON, CSV and HTML files are saved ("Save files to"). Defaults to dataDir.
     @Published var outputDir: URL {
@@ -74,6 +75,7 @@ final class AppModel: ObservableObject {
         loadMoreFinalWait = d.object(forKey: "loadMoreFinalWait") as? Double ?? 5.0
         savePageText = d.object(forKey: "savePageText") as? Bool ?? false
         fetchMode = d.string(forKey: "fetchMode").flatMap(FetchMode.init(rawValue:)) ?? .orders
+        lookUpSKUs = d.object(forKey: "lookUpSKUs") as? Bool ?? true
         outputDir = d.string(forKey: "outputDir").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? AppModel.defaultDataDir
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
         renameOldCSV(csvURL)
@@ -175,6 +177,8 @@ final class AppModel: ObservableObject {
     private func startInsiders(maxPurchases: Int?) {
         var o = InsidersOptions(jsonURL: jsonURL, csvURL: csvURL, htmlURL: makeHTML ? htmlURL : nil)
         o.maxPurchases = maxPurchases
+        o.lookUpSKUs = lookUpSKUs
+        o.skuCacheURL = outputDir.appendingPathComponent(skuLookupName)
         o.sinceDate = useSinceDate ? SimpleDate(sinceDate) : nil
         o.fresh = fresh
         o.delay = max(0, delay)

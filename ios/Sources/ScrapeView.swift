@@ -172,10 +172,13 @@ struct OptionsView: View {
                     Toggle("Refetch everything", isOn: $model.fresh)
                     Toggle("Leave out tracking numbers", isOn: $model.leaveOutTracking)
                         .disabled(model.fetchMode == .insiders)
+                    if model.fetchMode == .insiders {
+                        Toggle("Look up SKUs on Brickset (via Google)", isOn: $model.lookUpSKUs)
+                    }
                 } header: {
                     Text("What to fetch")
                 } footer: {
-                    Text("Normally orders fetched before are kept and only new detail is fetched. \"Refetch everything\" ignores that, for the next run only.")
+                    Text("Normally orders fetched before are kept and only new detail is fetched. \"Refetch everything\" ignores that, for the next run only. In Insiders points mode, \"Look up SKUs\" searches Google for each new SKU and adds its set number and name from brickset.com.")
                 }
 
                 Section("Advanced") {

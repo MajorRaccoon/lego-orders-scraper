@@ -28,18 +28,22 @@ public struct InsidersItem: Equatable {
     public var sku: String?
     public var name: String?
     public var points: Int
+    /// For a line that had only a SKU: the Brickset page its set number and name came from.
+    public var bricksetURL: String?
 
-    public init(itemNumber: String?, sku: String?, name: String?, points: Int) {
-        self.itemNumber = itemNumber; self.sku = sku; self.name = name; self.points = points
+    public init(itemNumber: String?, sku: String?, name: String?, points: Int, bricksetURL: String? = nil) {
+        self.itemNumber = itemNumber; self.sku = sku; self.name = name; self.points = points; self.bricksetURL = bricksetURL
     }
 
     func toJSON() -> JSONValue {
-        .object([("item_number", str(itemNumber)), ("sku", str(sku)), ("name", str(name)), ("points", .int(points))])
+        .object([("item_number", str(itemNumber)), ("sku", str(sku)), ("name", str(name)), ("points", .int(points)),
+                 ("brickset_url", str(bricksetURL))])
     }
 
     static func fromJSON(_ d: JSONValue) -> InsidersItem {
         InsidersItem(itemNumber: d["item_number"]?.stringValue, sku: d["sku"]?.stringValue,
-                     name: d["name"]?.stringValue, points: d["points"]?.intValue ?? 0)
+                     name: d["name"]?.stringValue, points: d["points"]?.intValue ?? 0,
+                     bricksetURL: d["brickset_url"]?.stringValue)
     }
 }
 
@@ -204,7 +208,7 @@ public func insidersJSON(_ purchases: [InsidersPurchase]) -> String {
 }
 
 public let insidersCSVHeader = ["purchase_date", "purchase_id", "channel", "order_number", "purchase_points",
-                                "invoice", "invoice_points", "item_number", "sku", "item_name", "item_points"]
+                                "invoice", "invoice_points", "item_number", "sku", "item_name", "item_points", "brickset_url"]
 
 /// One row per item (a purchase with no item lines gets one row with the item columns blank).
 public func insidersCSV(_ purchases: [InsidersPurchase]) -> String {
@@ -215,11 +219,11 @@ public func insidersCSV(_ purchases: [InsidersPurchase]) -> String {
         for inv in p.invoices {
             for it in inv.items {
                 rows.append((head + [inv.number, String(inv.points), it.itemNumber ?? "", it.sku ?? "", it.name ?? "",
-                                     String(it.points)]).map(csvField).joined(separator: ","))
+                                     String(it.points), it.bricksetURL ?? ""]).map(csvField).joined(separator: ","))
                 wrote = true
             }
         }
-        if !wrote { rows.append((head + ["", "", "", "", "", ""]).map(csvField).joined(separator: ",")) }
+        if !wrote { rows.append((head + ["", "", "", "", "", "", ""]).map(csvField).joined(separator: ",")) }
     }
     return rows.joined(separator: "\r\n") + "\r\n"
 }
@@ -260,8 +264,9 @@ public func renderInsidersHTML(_ purchases: [InsidersPurchase], now: Date = Date
     let sections = purchases.map { p -> String in
         let link = p.orderNumber.map { "<p class=\"order-link\"><a href=\"\(esc(orderDetailURL($0)))\" target=\"_blank\" rel=\"noopener\">View order on LEGO.com &rarr;</a></p>" } ?? ""
         let invoices = p.invoices.map { inv -> String in
-            let rows = inv.items.map { it in
-                "<tr><td class=\"item-name\">\(esc(it.name ?? "—"))</td><td class=\"item-number\">\(esc(it.itemNumber ?? "—"))</td>"
+            let rows = inv.items.map { it -> String in
+                let name = it.bricksetURL.map { "<a href=\"\(esc($0))\" target=\"_blank\" rel=\"noopener\">\(esc(it.name ?? "—"))</a>" } ?? esc(it.name ?? "—")
+                return "<tr><td class=\"item-name\">\(name)</td><td class=\"item-number\">\(esc(it.itemNumber ?? "—"))</td>"
                     + "<td class=\"item-number\">\(esc(it.sku ?? "—"))</td><td class=\"num\">\(pyCommaInt(it.points))</td></tr>"
             }.joined()
             let table = inv.items.isEmpty ? "" : "<table class=\"items-table\"><thead><tr><th>Item</th><th>Item #</th><th>SKU</th><th>Points</th></tr></thead><tbody>\(rows)</tbody></table>"
@@ -289,8 +294,12 @@ public func renderInsidersHTML(_ purchases: [InsidersPurchase], now: Date = Date
 
 // MARK: - Fetching every page
 
-/// A browser page that can also click page buttons and tabs (the Points History pages).
+/// A browser page that can also click page buttons and tabs (the Points History pages), and list
+/// a page's links (search results).
 public protocol PagedBrowserPage: BrowserPage {
+    var currentURL: String { get }
+    /// The address of every link on the page, in page order.
+    func linkHrefs() async -> [String]
     /// Click the button for page `n` at the bottom of the list (or a "next page" button). False if there's none.
     func clickPageNumber(_ n: Int) async -> Bool
     /// Click a visible tab, button or link whose text is `label`. False if there's none.
@@ -311,6 +320,11 @@ public struct InsidersOptions {
     public var delay: Double = 1.0
     /// Seconds to wait for a new page to show up after clicking its button.
     public var pageWait: Double = 15
+    /// Look up SKU-only lines on Brickset (through a Google search); answers are kept in skuCacheURL.
+    public var lookUpSKUs = false
+    public var skuCacheURL: URL?
+    /// Seconds to wait between Google searches (searching too fast gets a "not a robot" check).
+    public var lookupDelay: Double = 2.0
 
     public init(jsonURL: URL, csvURL: URL, htmlURL: URL?) {
         self.jsonURL = jsonURL; self.csvURL = csvURL; self.htmlURL = htmlURL
@@ -324,10 +338,13 @@ public final class InsidersScraper {
     let stop: StopFlag
     let log: (String) -> Void
     let waitForLogin: () async throws -> Void
+    let fetchHTML: (URL) async throws -> String
 
+    /// - fetchHTML: downloads a Brickset set page (replaced by a fake in tests).
     public init(page: PagedBrowserPage, stop: StopFlag, log: @escaping (String) -> Void,
-                waitForLogin: @escaping () async throws -> Void) {
-        self.page = page; self.stop = stop; self.log = log; self.waitForLogin = waitForLogin
+                waitForLogin: @escaping () async throws -> Void,
+                fetchHTML: @escaping (URL) async throws -> String = fetchPageHTML) {
+        self.page = page; self.stop = stop; self.log = log; self.waitForLogin = waitForLogin; self.fetchHTML = fetchHTML
     }
 
     @discardableResult
@@ -401,9 +418,43 @@ public final class InsidersScraper {
             try await page.sleep(o.delay)
         }
 
-        let all = mergeInsidersPurchases(found, previous: previous)
+        var all = mergeInsidersPurchases(found, previous: previous)
+        if o.lookUpSKUs, let cacheURL = o.skuCacheURL, !stop.requested {
+            all = try await lookUpSKUs(all, cacheURL: cacheURL, retryNotFound: o.fresh, delay: o.lookupDelay)
+        }
         try writeInsidersOutputs(all, json: o.jsonURL, csv: o.csvURL, html: o.htmlURL)
         log("\nSaved \(all.count) purchase(s) (\(found.count) read this time), \(pyCommaInt(all.reduce(0) { $0 + $1.points })) points in all.")
         return all
+    }
+
+    /// For each SKU-only line not looked up before: search Google for "LEGO <SKU> site:brickset.com",
+    /// open the Brickset set pages found (up to 3) and keep the one that lists the SKU. Saves the
+    /// answers after each SKU, so a stopped run loses nothing.
+    func lookUpSKUs(_ purchases: [InsidersPurchase], cacheURL: URL, retryNotFound: Bool, delay: Double) async throws -> [InsidersPurchase] {
+        var cache = loadSKUCache(cacheURL)
+        let skus = skusToLookUp(purchases, cache, retryNotFound: retryNotFound)
+        if skus.isEmpty { return applySKUInfo(purchases, cache) }
+        log("\nLooking up \(skus.count) SKU(s) on Brickset (through Google)...")
+        for (n, sku) in skus.enumerated() {
+            if stop.requested { log("Stopped -- the other SKUs will be looked up next time."); break }
+            try await page.goto(googleSearchURL(forSKU: sku), timeout: 30)
+            await page.dismissInterstitials()
+            let text = (try? await page.mainText()) ?? ""
+            if page.currentURL.contains("/sorry/") || text.localizedCaseInsensitiveContains("unusual traffic") {
+                log("Google is asking to check you're not a robot. Stopped looking up SKUs; the other "
+                    + "\(skus.count - n) will be looked up next time (or answer Google's check in the browser and run again).")
+                break
+            }
+            var info: SKUInfo?
+            for link in bricksetSetLinks(await page.linkHrefs()).prefix(3) {
+                guard let url = URL(string: link), let html = try? await fetchHTML(url) else { continue }
+                if let found = parseBricksetSetPage(html, sku: sku, url: link) { info = found; break }
+            }
+            cache[sku] = .some(info)
+            try saveSKUCache(cache, to: cacheURL)
+            log("  [\(n + 1)/\(skus.count)] SKU \(sku): " + (info.map { "\($0.itemNumber) \($0.name)" } ?? "not found on Brickset"))
+            if n + 1 < skus.count { try await page.sleep(delay) }
+        }
+        return applySKUInfo(purchases, cache)
     }
 }

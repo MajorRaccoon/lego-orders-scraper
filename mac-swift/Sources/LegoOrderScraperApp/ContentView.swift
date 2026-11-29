@@ -95,6 +95,10 @@ struct ContentView: View {
                         Toggle("Leave out tracking numbers", isOn: $model.leaveOutTracking)
                             .help("Tracking numbers are left blank in the JSON, CSV and HTML files.")
                             .disabled(model.fetchMode == .insiders)
+                        if model.fetchMode == .insiders {
+                            Toggle("Look up SKUs on Brickset (via Google)", isOn: $model.lookUpSKUs)
+                                .help("For purchase lines with only a SKU, searches Google for \"LEGO <SKU>\" on brickset.com and adds the set number and name. Each SKU is looked up once (kept in lego_sku_lookup.json).")
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)

@@ -193,6 +193,12 @@ public final class WebKitPage: NSObject, PagedBrowserPage, WKNavigationDelegate,
         """)
     }
 
+    /// The address of every link on the page (search results), in page order.
+    public func linkHrefs() async -> [String] {
+        let result = try? await js("return Array.prototype.slice.call(document.querySelectorAll('a[href]')).map(function(a){ return a.href; });")
+        return (result as? [String]) ?? (result as? [Any])?.compactMap { $0 as? String } ?? []
+    }
+
     /// Clicks the first visible tab, button or link whose text is `label` (case doesn't matter).
     public func clickLabel(_ label: String) async -> Bool {
         let quoted = label.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")

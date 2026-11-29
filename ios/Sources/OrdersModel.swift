@@ -30,6 +30,7 @@ final class OrdersModel: ObservableObject {
     @Published var loadMoreDelay: Double { didSet { defaults.set(loadMoreDelay, forKey: "loadMoreDelay") } }
     @Published var loadMoreFinalWait: Double { didSet { defaults.set(loadMoreFinalWait, forKey: "loadMoreFinalWait") } }
     @Published var savePageText: Bool { didSet { defaults.set(savePageText, forKey: "savePageText") } }
+    @Published var lookUpSKUs: Bool { didSet { defaults.set(lookUpSKUs, forKey: "lookUpSKUs") } }
     @Published var fetchMode: FetchMode { didSet { defaults.set(fetchMode.rawValue, forKey: "fetchMode"); refreshFiles() } }
 
     let page = WebKitPage()
@@ -60,6 +61,7 @@ final class OrdersModel: ObservableObject {
         loadMoreFinalWait = d.object(forKey: "loadMoreFinalWait") as? Double ?? 5.0
         savePageText = d.object(forKey: "savePageText") as? Bool ?? false
         fetchMode = d.string(forKey: "fetchMode").flatMap(FetchMode.init(rawValue:)) ?? .orders
+        lookUpSKUs = d.object(forKey: "lookUpSKUs") as? Bool ?? true
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
         refreshFiles()
         page.webView.load(URLRequest(url: URL(string: ordersURL)!))
@@ -157,6 +159,8 @@ final class OrdersModel: ObservableObject {
     private func startInsiders(maxPurchases: Int?) {
         var o = InsidersOptions(jsonURL: jsonURL, csvURL: csvURL, htmlURL: htmlURL)
         o.maxPurchases = maxPurchases
+        o.lookUpSKUs = lookUpSKUs
+        o.skuCacheURL = dataDir.appendingPathComponent(skuLookupName)
         o.sinceDate = useSinceDate ? SimpleDate(sinceDate) : nil
         o.fresh = fresh
         o.delay = max(0, delay)
