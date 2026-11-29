@@ -22,6 +22,10 @@ public struct MailRunOptions {
     public var receiptFolder: URL?
     /// "Exclude orders with 0 item(s)": leave orders with no items out of the JSON, CSV and HTML.
     public var excludeEmptyOrders = false
+    /// "Save receipt SKUs for Insiders points" (off unless turned on): add each PDF receipt's
+    /// Article -> set number and name to lego_sku_lookup.json in the output folder, where the
+    /// LEGO.com app's Insiders points mode looks SKUs up before searching the web.
+    public var saveReceiptSKUs = false
 
     public init(mailFolder: URL, outputDir: URL, makeHTML: Bool = true) {
         self.mailFolder = mailFolder
@@ -52,6 +56,7 @@ public func runMailImport(_ o: MailRunOptions, stop: StopFlag = StopFlag(), log:
         if stop.requested { throw CancellationError() }
     }
 
+    if o.saveReceiptSKUs { saveReceiptSKUsForInsiders(emails, folder: o.jsonURL.deletingLastPathComponent(), log: log) }
     var orders = buildOrders(from: emails)
     // Only LEGO.com orders, whose numbers start with "T". Orders saved under a receipt or store
     // transaction number instead (LEGO Store purchases, receipts whose PDF wasn't read) are left out.
@@ -122,4 +127,27 @@ public func nextMatchedEmailsFolder(in parent: URL) -> URL {
         return Int(name.dropFirst(matchedEmailsFolderPrefix.count))
     }
     return parent.appendingPathComponent("\(matchedEmailsFolderPrefix)\((used.max() ?? 0) + 1)", isDirectory: true)
+}
+
+
+/// Adds the receipts' Article -> set answers to lego_sku_lookup.json (the LEGO.com app's Insiders
+/// points SKU answers), without replacing answers already there.
+func saveReceiptSKUsForInsiders(_ emails: [LegoEmail], folder: URL, log: (String) -> Void) {
+    let url = folder.appendingPathComponent(skuLookupName)
+    var cache = loadSKUCache(url)
+    var added = 0
+    for email in emails {
+        for (sku, info) in email.receiptArticles where (cache[sku] ?? nil) == nil {
+            cache[sku] = .some(info)
+            added += 1
+        }
+    }
+    let total = Set(emails.flatMap { $0.receiptArticles.keys }).count
+    guard added > 0 else { log("Receipt SKUs: \(total) found on receipts, all already in \(skuLookupName)."); return }
+    do {
+        try saveSKUCache(cache, to: url)
+        log("Receipt SKUs: saved \(added) new SKU(s) (of \(total) on receipts) in \(skuLookupName), for Insiders points in the LEGO.com app.")
+    } catch {
+        log("Receipt SKUs: couldn't save \(skuLookupName): \(error)")
+    }
 }

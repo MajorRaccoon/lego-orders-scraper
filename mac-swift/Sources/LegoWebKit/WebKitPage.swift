@@ -199,6 +199,28 @@ public final class WebKitPage: NSObject, PagedBrowserPage, WKNavigationDelegate,
         return (result as? [String]) ?? (result as? [Any])?.compactMap { $0 as? String } ?? []
     }
 
+    /// Types `query` into the page's search box (Google's) and submits its form, then waits for the
+    /// results page to start loading. False if there's no search box.
+    public func submitSearch(_ query: String) async -> Bool {
+        let quoted = query.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+        let before = currentURL
+        let submitted = await jsBool("""
+        var box = document.querySelector('textarea[name="q"], input[name="q"]');
+        if (!box || !box.form) return false;
+        box.focus();
+        box.value = '\(quoted)';
+        box.dispatchEvent(new Event('input', {bubbles: true}));
+        if (box.form.requestSubmit) box.form.requestSubmit(); else box.form.submit();
+        return true;
+        """)
+        guard submitted else { return false }
+        for _ in 0..<40 {  // up to 10 s for the results page to replace this one
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if currentURL != before, currentURL.contains("/search") { return true }
+        }
+        return currentURL.contains("/search")
+    }
+
     /// The page's HTML (a Brickset set page opened in the browser).
     public func pageHTML() async -> String {
         ((try? await js("return document.documentElement.outerHTML;")) as? String) ?? ""

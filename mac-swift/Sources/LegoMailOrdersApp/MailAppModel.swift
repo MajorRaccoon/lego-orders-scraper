@@ -24,6 +24,8 @@ final class MailAppModel: ObservableObject {
     @Published var makeHTML: Bool { didSet { defaults.set(makeHTML, forKey: "makeHTML") } }
     @Published var leaveOutTracking: Bool { didSet { defaults.set(leaveOutTracking, forKey: "leaveOutTracking") } }
     @Published var excludeEmptyOrders: Bool { didSet { defaults.set(excludeEmptyOrders, forKey: "excludeEmptyOrders") } }
+    /// Off unless the user turns it on.
+    @Published var saveReceiptSKUs: Bool { didSet { defaults.set(saveReceiptSKUs, forKey: "saveReceiptSKUs") } }
     @Published var saveEmailText: Bool { didSet { defaults.set(saveEmailText, forKey: "saveEmailText") } }
     @Published var fresh = false
     /// Where the JSON, CSV and HTML files are saved. Defaults to dataDir.
@@ -62,6 +64,7 @@ final class MailAppModel: ObservableObject {
         makeHTML = d.object(forKey: "makeHTML") as? Bool ?? true
         leaveOutTracking = d.object(forKey: "leaveOutTracking") as? Bool ?? false
         excludeEmptyOrders = d.object(forKey: "excludeEmptyOrders") as? Bool ?? false  // unchecked by default
+        saveReceiptSKUs = d.object(forKey: "saveReceiptSKUs") as? Bool ?? false  // unchecked by default
         saveEmailText = d.object(forKey: "saveEmailText") as? Bool ?? false
         outputDir = d.string(forKey: "outputDir").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? MailAppModel.defaultDataDir
         mailFolder = d.string(forKey: "mailFolder").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? defaultMailFolder
@@ -130,6 +133,7 @@ final class MailAppModel: ObservableObject {
         o.since = useSinceDate ? SimpleDate(sinceDate) : nil
         o.includeTracking = !leaveOutTracking
         o.excludeEmptyOrders = excludeEmptyOrders
+        o.saveReceiptSKUs = saveReceiptSKUs
         o.fresh = fresh
         o.receiptFolder = receiptFolder
         let stamp = ISO8601DateFormatter().string(from: Date())

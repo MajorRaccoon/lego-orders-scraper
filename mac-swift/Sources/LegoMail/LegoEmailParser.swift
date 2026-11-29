@@ -48,6 +48,8 @@ public struct LegoEmail {
     /// The receipt / invoice number, when there is one. Links a receipt whose PDF was missing
     /// (saved under this number) to the same receipt read from a PDF (which has the order number).
     public var receiptNumber: String?
+    /// From a PDF receipt's item table: Article (LEGO's article number, the Insiders "SKU") -> set.
+    public var receiptArticles: [String: SKUInfo] = [:]
 
     public init(orderNumber: String, kind: LegoEmailKind, subject: String, sentDate: Date?, orderDate: String?,
                 items: [LegoOrderLine], summary: OrderedStrings, trackingNumbers: [String], source: String,
@@ -109,7 +111,7 @@ public func parseLegoEmail(_ m: MailMessage, source: String = "", attachmentText
     let text = best?.text ?? candidates.first ?? ""
     let lines = cleanLines(text)
     let allText = candidates.joined(separator: "\n")
-    return LegoEmail(
+    var email = LegoEmail(
         orderNumber: number,
         kind: classifyEmail(subject: subject, body: lines),
         subject: subject,
@@ -123,6 +125,10 @@ public func parseLegoEmail(_ m: MailMessage, source: String = "", attachmentText
             ?? labelColumnValues(cleanLines(allText))["invoice no"]
             ?? findReceiptNumber(subject: "", bodies: candidates)
     )
+    for text in candidates {
+        email.receiptArticles.merge(parseReceiptArticles(cleanLines(text))) { first, _ in first }
+    }
+    return email
 }
 
 /// Current order confirmations show no item numbers, but each item's picture is named after its
@@ -523,7 +529,7 @@ func cleanProductName(_ raw: String) -> String {
 
 /// One row of a LEGO receipt's item table, all on one line:
 ///     Article  Product  Description                  Qty  Unit  [Discount  Net price]  Net amount
-///     6487855  5008114  The Mandalorian with G GLOBAL 1  1  9.99  5.00  4.99  4.99
+///     6000031  5008114  The Mandalorian with G GLOBAL 1  1  9.99  5.00  4.99  4.99
 /// "Product" is the item number. Indented "-" lines under a row (the parts of a Minifigure
 /// Factory build) aren't rows and are skipped.
 private let receiptRow = "^(\\d{4,9})\\s+(\\d{3,9})\\s+(.+?)\\s+(\\d{1,4})\\s+((?:-?\\d{1,3}(?:,\\d{3})*\\.\\d{2}\\s*){2,4})$"
@@ -548,6 +554,14 @@ public func parseReceiptTableItems(_ lines: [String]) -> [LegoOrderLine] {
 /// So: take the table (from "Article" to the summary), drop the headings and the "-" part lines
 /// of Minifigure Factory builds, join it into one line and find the rows in that.
 func parseSplitReceiptTable(_ lines: [String]) -> [LegoOrderLine] {
+    splitReceiptRows(lines).compactMap { g in
+        Int(g[4]).flatMap { receiptItem(number: g[2], rawName: g[3], quantity: $0, money: g[5]) }
+    }
+}
+
+/// The rows of a receipt table that PDFKit broke across lines: each row's groups
+/// [whole, article, product, description, quantity, amounts].
+func splitReceiptRows(_ lines: [String]) -> [[String]] {
     guard let start = lines.firstIndex(where: { MRx.search("^article\\b", $0) != nil }) else { return [] }
     let end = lines[start...].firstIndex(where: { MRx.search("^(sub[- ]?total|shipping|tax)\\b", $0) != nil }) ?? lines.count
     var body = lines[start..<end].filter { MRx.search("^-\\d", $0) == nil }.joined(separator: " ")
@@ -557,12 +571,27 @@ func parseSplitReceiptTable(_ lines: [String]) -> [LegoOrderLine] {
     let amount = "-?\\d{1,3}(?:,\\d{3})*\\.\\d{2}"
     let row = "(\\d{4,9})\\s+(\\d{3,9})\\s+(.+?)\\s+(\\d{1,4})\\s+(\(amount)(?:\\s+\(amount)){1,3})(?=\\s+\\d{4,9}\\s+\\d{3,9}\\s|\\s*$)"
     let ns = body as NSString
-    var items: [LegoOrderLine] = []
-    for m in MRx.compile(row).matches(in: body, range: NSRange(location: 0, length: ns.length)) {
-        let g = { (i: Int) in ns.substring(with: m.range(at: i)) }
-        if let q = Int(g(4)), let item = receiptItem(number: g(2), rawName: g(3), quantity: q, money: g(5)) { items.append(item) }
+    return MRx.compile(row).matches(in: body, range: NSRange(location: 0, length: ns.length)).map { m in
+        (0..<m.numberOfRanges).map { ns.substring(with: m.range(at: $0)) }
     }
-    return items
+}
+
+/// A receipt's Article -> set: the Article column is LEGO's article number, the same number the
+/// Insiders Points History shows as "SKU: 6000031", and Product is the set number. E.g.
+///     6000031  5008114  The Mandalorian with G GLOBAL 1  1  9.99  5.00  4.99  4.99
+/// gives "6000031" -> 5008114 "The Mandalorian with G".
+public func parseReceiptArticles(_ lines: [String]) -> [String: SKUInfo] {
+    var rows: [[String]] = lines.compactMap { line in
+        MRx.search(receiptRow, line).map { m in m.map { $0 ?? "" } }
+    }
+    if rows.isEmpty { rows = splitReceiptRows(lines) }
+    var out: [String: SKUInfo] = [:]
+    for g in rows where g.count > 3 {
+        let name = MRx.replace("\\s+GLOBAL(\\s+\\d+)?$", in: cleanProductName(g[3]), with: "", caseInsensitive: false).trimmed
+        guard MRx.search("[A-Za-z]", name) != nil, out[g[1]] == nil else { continue }
+        out[g[1]] = SKUInfo(itemNumber: g[2], name: name, url: "")
+    }
+    return out
 }
 
 /// One receipt row -> an item. nil if it doesn't look like one (no letters in the name, bad amounts).

@@ -98,6 +98,8 @@ struct MailContentView: View {
                         Toggle("Leave out tracking numbers", isOn: $model.leaveOutTracking)
                         Toggle("Exclude orders with 0 item(s)", isOn: $model.excludeEmptyOrders)
                             .help("Orders whose emails gave no items aren't written to the JSON, CSV and HTML files.")
+                        Toggle("Save receipt SKUs for Insiders points", isOn: $model.saveReceiptSKUs)
+                            .help("Adds each PDF receipt's Article number (the \"SKU\" on the LEGO Insiders Points History) with its set number and name to lego_sku_lookup.json in the Save files to folder. The LEGO.com app's Insiders points mode then uses them instead of searching the web.")
                         Toggle("Start fresh (forget orders from earlier runs)", isOn: $model.fresh)
                             .help("Normally, orders found in an earlier run are kept even if their emails have since been deleted.")
                         Toggle("Save matched emails for troubleshooting", isOn: $model.saveEmailText)

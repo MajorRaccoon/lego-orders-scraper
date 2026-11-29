@@ -706,6 +706,21 @@ final class LegoEmailParserTests: XCTestCase {
         XCTAssertEqual(order.items.map(\.itemNumber), ["60510", "75456", "42698", "76340"])
     }
 
+    func testReceiptArticlesBecomeSKUAnswers() {
+        // One row per line, and the split-row layout PDFKit sometimes makes.
+        let rows = parseReceiptArticles(["Article Product Description Quantity Unit Price Discount Net Price Net Amount",
+                                         "6000031 5008114 The Mandalorian with G GLOBAL 1 1 9.99 5.00 4.99 4.99",
+                                         "6000032 75192 Millennium Falcon 2 849.99 1,699.98",
+                                         "Subtotal 1,704.97"])
+        XCTAssertEqual(rows["6000031"], SKUInfo(itemNumber: "5008114", name: "The Mandalorian with G", url: ""))
+        XCTAssertEqual(rows["6000032"]?.itemNumber, "75192")
+        let split = parseReceiptArticles(["Article Product Description 6000033 76476 The Ministry of Magic™",
+                                          "Quantity Unit Price Discount Net Price Net Amount",
+                                          "– Col.. V39 1 449.99 449.99", "Subtotal 449.99"])
+        XCTAssertEqual(split["6000033"]?.itemNumber, "76476")
+        XCTAssertTrue(parseReceiptArticles(["Order Number: T100000001", "Total $5.00"]).isEmpty)
+    }
+
     func testLineAmounts() {
         func line(_ q: Int?, _ r: String?, _ s: String?) -> LegoOrderLine {
             LegoOrderLine(name: "Set", itemNumber: "1", customID: nil, quantity: q,

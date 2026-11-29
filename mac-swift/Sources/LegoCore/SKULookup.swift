@@ -47,23 +47,53 @@ public func saveSKUCache(_ cache: SKUCache, to url: URL) throws {
     try atomicWrite(url, text: JSONWriter.write(.object([("__version", .int(skuLookupVersion))] + pairs)))
 }
 
-/// The Google search for one SKU.
+public let googleHomeURL = "https://www.google.com/?hl=en"
+
+/// What gets typed into Google for one SKU: "6439890 site:brickset.com".
+public func googleQuery(forSKU sku: String) -> String { "\(sku) site:brickset.com" }
+
+/// The same search as an address (used only when Google's page has no search box).
 public func googleSearchURL(forSKU sku: String) -> String {
     var c = URLComponents(string: "https://www.google.com/search")!
-    c.queryItems = [URLQueryItem(name: "q", value: "\(sku) site:brickset.com"), URLQueryItem(name: "hl", value: "en")]
+    c.queryItems = [URLQueryItem(name: "q", value: googleQuery(forSKU: sku)), URLQueryItem(name: "hl", value: "en")]
     return c.url!.absoluteString
 }
 
-/// The Brickset set pages among a results page's links, in order, without repeats. Google's own
-/// redirect links ("/url?q=https://brickset.com/...") are followed.
+/// The other sites a results page links to (not the search engine itself), for the log.
+func resultSites(_ hrefs: [String]) -> [String] {
+    var out: [String] = []
+    for href in hrefs {
+        let link = redirectTarget(href)
+        guard let host = URLComponents(string: link)?.host?.lowercased(), !host.isEmpty,
+              !host.contains("google."), !host.contains("gstatic."), !host.hasSuffix("youtube.com"),
+              !host.contains("duckduckgo.") else { continue }
+        if !out.contains(host) { out.append(host) }
+    }
+    return out
+}
+
+/// The same search on DuckDuckGo's plain results page: the second try when Google shows no Brickset page.
+public func duckDuckGoSearchURL(forSKU sku: String) -> String {
+    var c = URLComponents(string: "https://html.duckduckgo.com/html/")!
+    c.queryItems = [URLQueryItem(name: "q", value: googleQuery(forSKU: sku))]
+    return c.url!.absoluteString
+}
+
+/// A search engine's redirect link -> where it goes: Google's "/url?q=..." and DuckDuckGo's "/l/?uddg=...".
+func redirectTarget(_ href: String) -> String {
+    guard let c = URLComponents(string: href) else { return href }
+    if c.path == "/url", let t = c.queryItems?.first(where: { $0.name == "q" || $0.name == "url" })?.value { return t }
+    if let t = c.queryItems?.first(where: { $0.name == "uddg" })?.value { return t }
+    return href
+}
+
+/// The Brickset set pages among a results page's links, in order, without repeats. Search engines'
+/// redirect links (Google's "/url?q=...", DuckDuckGo's "/l/?uddg=...") are followed.
 public func bricksetSetLinks(_ hrefs: [String]) -> [String] {
     var out: [String] = []
     for href in hrefs {
-        var link = href
-        if let c = URLComponents(string: href), c.path == "/url",
-           let target = c.queryItems?.first(where: { $0.name == "q" || $0.name == "url" })?.value {
-            link = target
-        }
+        var link = redirectTarget(href)
+        if link.hasPrefix("//") { link = "https:" + link }
         guard let g = Rx.match("^https?://(?:www\\.)?brickset\\.com(/sets/[0-9A-Za-z]+-\\d+(?:/[^?#]*)?)", link), let path = g[1]
         else { continue }
         let clean = "https://brickset.com" + path
@@ -121,7 +151,7 @@ public func applySKUInfo(_ purchases: [InsidersPurchase], _ cache: SKUCache) -> 
                 guard let sku = item.sku, item.itemNumber == nil, item.name == nil, let info = cache[sku] ?? nil else { continue }
                 p.invoices[i].items[j].itemNumber = info.itemNumber
                 p.invoices[i].items[j].name = info.name
-                p.invoices[i].items[j].bricksetURL = info.url
+                p.invoices[i].items[j].bricksetURL = info.url.isEmpty ? nil : info.url  // receipt answers have no page
             }
         }
         return p

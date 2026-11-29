@@ -350,6 +350,9 @@ public protocol PagedBrowserPage: BrowserPage {
     func linkHrefs() async -> [String]
     /// The page's HTML (a Brickset set page opened in the browser).
     func pageHTML() async -> String
+    /// Types `query` into the page's search box (Google's) and submits it, like a person would.
+    /// False if the page has no search box.
+    func submitSearch(_ query: String) async -> Bool
     /// Click the button for page `n` at the bottom of the list (or a "next page" button). False if there's none.
     func clickPageNumber(_ n: Int) async -> Bool
     /// Click a visible tab, button or link whose text is `label`. False if there's none.
@@ -498,20 +501,43 @@ public final class InsidersScraper {
         log("\nLooking up \(skus.count) SKU(s) on Brickset (through Google)...")
         for (n, sku) in skus.enumerated() {
             if stop.requested { log("Stopped -- the other SKUs will be looked up next time."); break }
-            try await page.goto(googleSearchURL(forSKU: sku), timeout: 30)
-            await page.dismissInterstitials()
-            // Google's results can take a moment to show up: look for Brickset links for up to 8 s.
+            // Search the way a person does: type into Google's search box. (Loading a ready-made
+            // search address, or clicking through banners, got unrelated results.)
+            let query = googleQuery(forSKU: sku)
+            if !page.currentURL.hasPrefix("https://www.google.") {
+                try await page.goto(googleHomeURL, timeout: 30)
+            }
+            if await !page.submitSearch(query) {
+                try await page.goto(googleSearchURL(forSKU: sku), timeout: 30)
+            }
+            // The results can take a moment to show up: look for Brickset links for up to 10 s.
             var links: [String] = []
             var linkCount = 0
             var blocked = false
-            for _ in 0..<16 {
+            var resultHosts: [String] = []
+            for _ in 0..<20 {
                 let text = (try? await page.mainText()) ?? ""
                 if page.currentURL.contains("/sorry/") || text.localizedCaseInsensitiveContains("unusual traffic") { blocked = true; break }
                 let hrefs = await page.linkHrefs()
                 linkCount = hrefs.count
                 links = bricksetSetLinks(hrefs)
+                resultHosts = resultSites(hrefs)
                 if !links.isEmpty || text.contains("did not match any documents") { break }
                 try await page.sleep(0.5)
+            }
+            // Second try: DuckDuckGo's plain results page.
+            var duckNote = ""
+            if links.isEmpty && !blocked {
+                try await page.goto(duckDuckGoSearchURL(forSKU: sku), timeout: 30)
+                for _ in 0..<12 {
+                    let text = (try? await page.mainText()) ?? ""
+                    if text.contains("bots use DuckDuckGo too") { duckNote = "; DuckDuckGo asked for its robot check"; break }
+                    links = bricksetSetLinks(await page.linkHrefs())
+                    if !links.isEmpty { duckNote = " (found through DuckDuckGo)"; break }
+                    if text.contains("No results") || text.contains("No  results") { duckNote = "; DuckDuckGo found none"; break }
+                    try await page.sleep(0.5)
+                }
+                if links.isEmpty && duckNote.isEmpty { duckNote = "; DuckDuckGo showed no Brickset set pages either" }
             }
             if blocked {
                 log("Google is asking to check you're not a robot. Stopped looking up SKUs; the other "
@@ -526,7 +552,6 @@ public final class InsidersScraper {
                 if let fetchHTML {
                     html = (try? await fetchHTML(url)) ?? ""
                 } else if (try? await page.goto(link, timeout: 30)) != nil {
-                    await page.dismissInterstitials()
                     html = await page.pageHTML()
                 }
                 if let found = parseBricksetSetPage(html, sku: sku, url: link) { info = found; break }
@@ -534,9 +559,10 @@ public final class InsidersScraper {
             }
             cache[sku] = .some(info)
             try saveSKUCache(cache, to: cacheURL)
-            let why = links.isEmpty ? "Google showed no Brickset set pages (\(linkCount) links on its page)"
-                : "Google showed \(links.count) Brickset set page(s): " + tried.joined(separator: "; ")
-            log("  [\(n + 1)/\(skus.count)] SKU \(sku): " + (info.map { "\($0.itemNumber) \($0.name)" } ?? "not found -- \(why)"))
+            let why = links.isEmpty
+                ? "Google showed no Brickset set pages (\(linkCount) links; results from: \(resultHosts.prefix(4).joined(separator: ", ")))\(duckNote)"
+                : "\(links.count) Brickset set page(s)\(duckNote): " + tried.joined(separator: "; ")
+            log("  [\(n + 1)/\(skus.count)] SKU \(sku): " + (info.map { "\($0.itemNumber) \($0.name)\(duckNote)" } ?? "not found -- \(why)"))
             if n + 1 < skus.count { try await page.sleep(delay) }
         }
         return applySKUInfo(purchases, cache)
