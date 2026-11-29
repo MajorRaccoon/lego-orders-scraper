@@ -297,6 +297,12 @@ final class SKULookupTests: XCTestCase {
         XCTAssertEqual(links, ["https://brickset.com/sets/40914-1/Retro-Jukebox", "https://brickset.com/sets/75427-1/SMART-Play"])
         XCTAssertEqual(resultSites(["https://www.google.com/preferences", "https://www.google.com/url?q=https://www.reddit.com/r/x&sa=U",
                                     "https://brickset.com/sets/40914-1", "https://www.reddit.com/r/y"]), ["www.reddit.com", "brickset.com"])
+        // Google's other link form: an empty q first, the link in url.
+        XCTAssertEqual(bricksetSetLinks(["https://www.google.com/url?esrc=s&q=&rct=j&sa=U&url=https://brickset.com/sets/40914-1/Retro-Jukebox&ved=x"]),
+                       ["https://brickset.com/sets/40914-1/Retro-Jukebox"])
+        XCTAssertEqual(describeSearchPage(url: "https://www.google.com/search?q=x", html: "<html><title>Before you continue</title></html>",
+                                          text: "  Before you\n continue to Google  ", linkCount: 3),
+                       "page www.google.com/search, title \"Before you continue\", 3 link(s), text: \"Before you continue to Google\"")
         XCTAssertTrue(googleSearchURL(forSKU: "6590870").hasPrefix("https://www.google.com/search?q=6590870%20site:brickset.com"))
     }
 

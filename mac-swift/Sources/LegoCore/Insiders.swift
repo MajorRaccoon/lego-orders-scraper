@@ -573,18 +573,22 @@ public final class InsidersScraper {
             try await page.goto(c.url!.absoluteString, timeout: 30)
         }
         var sites: [String] = []
+        var text = ""
+        var linkCount = 0
         for _ in 0..<20 {
-            let text = (try? await page.mainText()) ?? ""
+            text = (try? await page.mainText()) ?? ""
             if page.currentURL.contains("/sorry/") || text.localizedCaseInsensitiveContains("unusual traffic") {
                 return ([], "asked for its robot check", true)
             }
             let hrefs = await page.linkHrefs()
+            linkCount = hrefs.count
             let links = bricksetSetLinks(hrefs)
             if !links.isEmpty { return (links, "", false) }
             sites = resultSites(hrefs)
             if text.contains("did not match any documents") { break }
             try await page.sleep(0.5)
         }
-        return ([], "no Brickset set pages (results from: \(sites.prefix(4).joined(separator: ", ")))", false)
+        return ([], "no Brickset set pages (results from: \(sites.prefix(4).joined(separator: ", ")); "
+                + describeSearchPage(url: page.currentURL, html: await page.pageHTML(), text: text, linkCount: linkCount) + ")", false)
     }
 }
