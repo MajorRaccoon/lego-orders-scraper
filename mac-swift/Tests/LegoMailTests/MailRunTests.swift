@@ -27,6 +27,28 @@ final class MailRunTests: XCTestCase {
         XCTAssertEqual(nextMatchedEmailsFolder(in: tmp.appendingPathComponent("missing")).lastPathComponent, "matched-emails-1")
     }
 
+    func testReceiptSKUsAreSavedOnlyWhenTurnedOn() throws {
+        func email(_ articles: [String: SKUInfo]) -> LegoEmail {
+            var e = LegoEmail(orderNumber: "T100000090", kind: .confirmation, subject: "", sentDate: nil, orderDate: nil,
+                              items: [], summary: OrderedStrings(), trackingNumbers: [], source: "")
+            e.receiptArticles = articles
+            return e
+        }
+        let url = tmp.appendingPathComponent(skuLookupName)
+        // Off by default: nothing is written.
+        XCTAssertFalse(MailRunOptions(mailFolder: tmp, outputDir: tmp).saveReceiptSKUs)
+        // On: new answers are added; an answer already there (e.g. from Brickset) is kept.
+        try saveSKUCache(["6000041": SKUInfo(itemNumber: "40914", name: "Retro Jukebox", url: "https://brickset.com/sets/40914-1")], to: url)
+        var log: [String] = []
+        saveReceiptSKUsForInsiders([email(["6000041": SKUInfo(itemNumber: "1", name: "Other", url: ""),
+                                           "6000042": SKUInfo(itemNumber: "5008114", name: "Bag Tag", url: "")])],
+                                   folder: tmp, log: { log.append($0) })
+        let cache = loadSKUCache(url)
+        XCTAssertEqual((cache["6000041"] ?? nil)?.itemNumber, "40914")
+        XCTAssertEqual((cache["6000042"] ?? nil)?.itemNumber, "5008114")
+        XCTAssertTrue(log.contains { $0.contains("saved 1 new SKU(s)") })
+    }
+
     func testScanFindsEachLegoEmailOnce() throws {
         var log: [String] = []
         let result = scanMail(MailScanOptions(folder: samples, saveTextDir: tmp.appendingPathComponent("text"))) { log.append($0) }

@@ -525,6 +525,20 @@ public final class InsidersScraper {
                 if !links.isEmpty || text.contains("did not match any documents") { break }
                 try await page.sleep(0.5)
             }
+            // Second try: DuckDuckGo's plain results page.
+            var duckNote = ""
+            if links.isEmpty && !blocked {
+                try await page.goto(duckDuckGoSearchURL(forSKU: sku), timeout: 30)
+                for _ in 0..<12 {
+                    let text = (try? await page.mainText()) ?? ""
+                    if text.contains("bots use DuckDuckGo too") { duckNote = "; DuckDuckGo asked for its robot check"; break }
+                    links = bricksetSetLinks(await page.linkHrefs())
+                    if !links.isEmpty { duckNote = " (found through DuckDuckGo)"; break }
+                    if text.contains("No results") || text.contains("No  results") { duckNote = "; DuckDuckGo found none"; break }
+                    try await page.sleep(0.5)
+                }
+                if links.isEmpty && duckNote.isEmpty { duckNote = "; DuckDuckGo showed no Brickset set pages either" }
+            }
             if blocked {
                 log("Google is asking to check you're not a robot. Stopped looking up SKUs; the other "
                     + "\(skus.count - n) will be looked up next time (or answer Google's check in the browser and run again).")
@@ -546,9 +560,9 @@ public final class InsidersScraper {
             cache[sku] = .some(info)
             try saveSKUCache(cache, to: cacheURL)
             let why = links.isEmpty
-                ? "Google showed no Brickset set pages (\(linkCount) links; results from: \(resultHosts.prefix(4).joined(separator: ", ")); page: \(page.currentURL))"
-                : "Google showed \(links.count) Brickset set page(s): " + tried.joined(separator: "; ")
-            log("  [\(n + 1)/\(skus.count)] SKU \(sku): " + (info.map { "\($0.itemNumber) \($0.name)" } ?? "not found -- \(why)"))
+                ? "Google showed no Brickset set pages (\(linkCount) links; results from: \(resultHosts.prefix(4).joined(separator: ", ")))\(duckNote)"
+                : "\(links.count) Brickset set page(s)\(duckNote): " + tried.joined(separator: "; ")
+            log("  [\(n + 1)/\(skus.count)] SKU \(sku): " + (info.map { "\($0.itemNumber) \($0.name)\(duckNote)" } ?? "not found -- \(why)"))
             if n + 1 < skus.count { try await page.sleep(delay) }
         }
         return applySKUInfo(purchases, cache)

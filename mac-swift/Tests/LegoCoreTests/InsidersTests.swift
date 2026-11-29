@@ -137,7 +137,12 @@ final class FakeInsidersPage: PagedBrowserPage {
         currentURL = blockedByGoogle ? "https://www.google.com/sorry/index" : c.url!.absoluteString
         return true
     }
+    /// Results only DuckDuckGo has (Google shows nothing for these SKUs).
+    var duckOnlyResults: [String: [String]] = [:]
     func linkHrefs() async -> [String] {
+        if currentURL.contains("duckduckgo."), let q = URLComponents(string: currentURL)?.queryItems?.first(where: { $0.name == "q" })?.value {
+            return duckOnlyResults.first { q.contains($0.key) }.map { $0.value.map { "https://duckduckgo.com/l/?uddg=" + ($0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? $0) } } ?? []
+        }
         guard let q = URLComponents(string: currentURL)?.queryItems?.first(where: { $0.name == "q" })?.value else { return [] }
         return searchResults.first { q.contains($0.key) }?.value ?? []
     }
@@ -339,6 +344,8 @@ final class SKULookupScraperTests: XCTestCase {
         +0
         SKU: 6000009
         +0
+        SKU: 6000012
+        +0
         Item 75427 SMART Play: Throne Room Duel & A-Wing
         +4160
 
@@ -346,9 +353,13 @@ final class SKULookupScraperTests: XCTestCase {
         let page = FakeInsidersPage(pages: [insidersPage([row])])
         page.searchResults = ["6590870": ["https://www.google.com/url?q=https://brickset.com/sets/40914-1/Retro-Jukebox&sa=U"],
                               "6000009": ["https://brickset.com/sets/99999-1/Other-Set"]]
+        page.duckOnlyResults = ["6000012": ["https://brickset.com/sets/40775-1/Mini-Knights-Castle"]]
         var fetched: [String] = []
         let fetch: (URL) async throws -> String = { url in
             fetched.append(url.absoluteString)
+            if url.absoluteString.contains("40775") {
+                return "<dl><dt>Number</dt><dd>40775-1</dd><dt>Name</dt><dd>Mini Knight&#39;s Castle</dd><dt>Notes</dt><dd>Item 6000012</dd></dl>"
+            }
             return url.absoluteString.contains("40914")
                 ? bricksetPage(number: "40914-1", name: "Retro Jukebox", itemNumbers: "NA: 6590870<br/>EU: 6590869")
                 : bricksetPage(number: "99999-1", name: "Other Set", itemNumbers: "NA: 6111111")
@@ -359,10 +370,11 @@ final class SKULookupScraperTests: XCTestCase {
         o.lookUpSKUs = true; o.skuCacheURL = tmp.appendingPathComponent(skuLookupName)
         let all = try await InsidersScraper(page: page, stop: StopFlag(), log: { _ in }, waitForLogin: {}, fetchHTML: fetch).run(o)
         let items = all[0].items
-        XCTAssertEqual(items.map(\.itemNumber), ["40914", nil, "75427"])
-        XCTAssertEqual(items.map(\.name), ["Retro Jukebox", nil, "SMART Play: Throne Room Duel & A-Wing"])
-        XCTAssertEqual(fetched, ["https://brickset.com/sets/40914-1/Retro-Jukebox", "https://brickset.com/sets/99999-1/Other-Set"])
-        XCTAssertEqual(page.searchesTyped, ["6590870 site:brickset.com", "6000009 site:brickset.com"])  // typed into Google
+        XCTAssertEqual(items.map(\.itemNumber), ["40914", nil, "40775", "75427"])  // 6000012 only through DuckDuckGo
+        XCTAssertEqual(items.map(\.name), ["Retro Jukebox", nil, "Mini Knight's Castle", "SMART Play: Throne Room Duel & A-Wing"])
+        XCTAssertEqual(fetched, ["https://brickset.com/sets/40914-1/Retro-Jukebox", "https://brickset.com/sets/99999-1/Other-Set",
+                                 "https://brickset.com/sets/40775-1/Mini-Knights-Castle"])
+        XCTAssertEqual(page.searchesTyped, ["6590870 site:brickset.com", "6000009 site:brickset.com", "6000012 site:brickset.com"])
         let csv = try String(contentsOf: o.csvURL, encoding: .utf8)
         XCTAssertTrue(csv.contains(",40914,6590870,Retro Jukebox,0,https://brickset.com/sets/40914-1/Retro-Jukebox"))
 

@@ -53,6 +53,7 @@ Don't want to grant that? Export the emails instead: in Mail, select your LEGO e
 | **Also make an HTML report** | Writes `lego_mail_orders.html`. |
 | **Leave out tracking numbers** | Tracking numbers are left blank in every file. |
 | **Exclude orders with 0 item(s)** | Off by default. When on, orders whose emails gave no items aren't written to the JSON, CSV or HTML (the log lists them). Same as `lego-mail --exclude-empty`. |
+| **Save receipt SKUs for Insiders points** | Off by default. When on, each PDF receipt's **Article** number (the "SKU" on the LEGO Insiders Points History) is saved with its set number and name in `lego_sku_lookup.json` in the **Save files to** folder. The LEGO.com app's **Insiders points** mode then uses those instead of searching the web. Answers already there aren't replaced. Same as `lego-mail --save-receipt-skus`. |
 | **Start fresh** | Normally, orders found by an earlier run are kept even if their emails have since been deleted. This forgets them. |
 | **Receipt PDFs (optional)** | A folder of receipt PDFs saved from Mail (**File → Save Attachments…**), for receipts Mail hasn't downloaded. |
 | **Save matched emails for troubleshooting** | Saves every LEGO order email as a text file, with what the app read from it. Each run makes a new folder, `matched-emails-1`, `matched-emails-2`, …, in the **Save files to** folder, or in another folder you choose with **Browse…** under the checkbox. See below. |

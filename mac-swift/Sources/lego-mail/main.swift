@@ -20,6 +20,8 @@ lego_mail_orders.json, lego_mail_orders.csv and lego_mail_orders.html.
   --no-html             Don't write the HTML report
   --no-tracking         Leave tracking numbers out of the files
   --exclude-empty       Leave orders with 0 items out of the files
+  --save-receipt-skus   Add each PDF receipt's Article -> set number and name to lego_sku_lookup.json
+                        (for Insiders points in the LEGO.com app)
   --fresh               Don't keep orders from an earlier run that aren't in the mail any more
   --save-email-text DIR Save the text of every LEGO order email in DIR (for troubleshooting)
   --pdf-dir DIR         Also read every receipt PDF in DIR (e.g. saved with Mail's File > Save Attachments)
@@ -63,7 +65,7 @@ var mailDir = defaultMailFolder
 var outputDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("LEGO Order Scraper", isDirectory: true)
 var since: SimpleDate?
-var makeHTML = true, includeTracking = true, fresh = false, excludeEmpty = false
+var makeHTML = true, includeTracking = true, fresh = false, excludeEmpty = false, saveReceiptSKUs = false
 var saveText: URL?
 var pdfDir: URL?
 
@@ -82,6 +84,7 @@ while !args.isEmpty {
     case "--no-html": makeHTML = false
     case "--no-tracking": includeTracking = false
     case "--exclude-empty": excludeEmpty = true
+    case "--save-receipt-skus": saveReceiptSKUs = true
     case "--fresh": fresh = true
     case "--save-email-text": saveText = folder(value(a))
     case "--pdf-dir": pdfDir = folder(value(a))
@@ -96,6 +99,7 @@ var o = MailRunOptions(mailFolder: mailDir, outputDir: outputDir, makeHTML: make
 o.since = since
 o.includeTracking = includeTracking
 o.excludeEmptyOrders = excludeEmpty
+o.saveReceiptSKUs = saveReceiptSKUs
 o.fresh = fresh
 o.saveTextDir = saveText
 o.receiptFolder = pdfDir
