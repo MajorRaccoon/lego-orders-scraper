@@ -529,7 +529,7 @@ func cleanProductName(_ raw: String) -> String {
 
 /// One row of a LEGO receipt's item table, all on one line:
 ///     Article  Product  Description                  Qty  Unit  [Discount  Net price]  Net amount
-///     6487855  5008114  The Mandalorian with G GLOBAL 1  1  9.99  5.00  4.99  4.99
+///     6000031  5008114  The Mandalorian with G GLOBAL 1  1  9.99  5.00  4.99  4.99
 /// "Product" is the item number. Indented "-" lines under a row (the parts of a Minifigure
 /// Factory build) aren't rows and are skipped.
 private let receiptRow = "^(\\d{4,9})\\s+(\\d{3,9})\\s+(.+?)\\s+(\\d{1,4})\\s+((?:-?\\d{1,3}(?:,\\d{3})*\\.\\d{2}\\s*){2,4})$"
@@ -577,9 +577,9 @@ func splitReceiptRows(_ lines: [String]) -> [[String]] {
 }
 
 /// A receipt's Article -> set: the Article column is LEGO's article number, the same number the
-/// Insiders Points History shows as "SKU: 6487855", and Product is the set number. E.g.
-///     6487855  5008114  The Mandalorian with G GLOBAL 1  1  9.99  5.00  4.99  4.99
-/// gives "6487855" -> 5008114 "The Mandalorian with G".
+/// Insiders Points History shows as "SKU: 6000031", and Product is the set number. E.g.
+///     6000031  5008114  The Mandalorian with G GLOBAL 1  1  9.99  5.00  4.99  4.99
+/// gives "6000031" -> 5008114 "The Mandalorian with G".
 public func parseReceiptArticles(_ lines: [String]) -> [String: SKUInfo] {
     var rows: [[String]] = lines.compactMap { line in
         MRx.search(receiptRow, line).map { m in m.map { $0 ?? "" } }
