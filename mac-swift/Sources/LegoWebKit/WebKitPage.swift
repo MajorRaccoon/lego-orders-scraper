@@ -199,6 +199,11 @@ public final class WebKitPage: NSObject, PagedBrowserPage, WKNavigationDelegate,
         return (result as? [String]) ?? (result as? [Any])?.compactMap { $0 as? String } ?? []
     }
 
+    /// The page's HTML (a Brickset set page opened in the browser).
+    public func pageHTML() async -> String {
+        ((try? await js("return document.documentElement.outerHTML;")) as? String) ?? ""
+    }
+
     /// Clicks the first visible tab, button or link whose text is `label` (case doesn't matter).
     public func clickLabel(_ label: String) async -> Bool {
         let quoted = label.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")

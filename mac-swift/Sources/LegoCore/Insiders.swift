@@ -348,6 +348,8 @@ public protocol PagedBrowserPage: BrowserPage {
     var currentURL: String { get }
     /// The address of every link on the page, in page order.
     func linkHrefs() async -> [String]
+    /// The page's HTML (a Brickset set page opened in the browser).
+    func pageHTML() async -> String
     /// Click the button for page `n` at the bottom of the list (or a "next page" button). False if there's none.
     func clickPageNumber(_ n: Int) async -> Bool
     /// Click a visible tab, button or link whose text is `label`. False if there's none.
@@ -386,12 +388,13 @@ public final class InsidersScraper {
     let stop: StopFlag
     let log: (String) -> Void
     let waitForLogin: () async throws -> Void
-    let fetchHTML: (URL) async throws -> String
+    let fetchHTML: ((URL) async throws -> String)?
 
-    /// - fetchHTML: downloads a Brickset set page (replaced by a fake in tests).
+    /// - fetchHTML: gets a Brickset set page's HTML. By default the page is opened in the browser,
+    ///   like a person would (tests pass a fake).
     public init(page: PagedBrowserPage, stop: StopFlag, log: @escaping (String) -> Void,
                 waitForLogin: @escaping () async throws -> Void,
-                fetchHTML: @escaping (URL) async throws -> String = fetchPageHTML) {
+                fetchHTML: ((URL) async throws -> String)? = nil) {
         self.page = page; self.stop = stop; self.log = log; self.waitForLogin = waitForLogin; self.fetchHTML = fetchHTML
     }
 
@@ -497,20 +500,43 @@ public final class InsidersScraper {
             if stop.requested { log("Stopped -- the other SKUs will be looked up next time."); break }
             try await page.goto(googleSearchURL(forSKU: sku), timeout: 30)
             await page.dismissInterstitials()
-            let text = (try? await page.mainText()) ?? ""
-            if page.currentURL.contains("/sorry/") || text.localizedCaseInsensitiveContains("unusual traffic") {
+            // Google's results can take a moment to show up: look for Brickset links for up to 8 s.
+            var links: [String] = []
+            var linkCount = 0
+            var blocked = false
+            for _ in 0..<16 {
+                let text = (try? await page.mainText()) ?? ""
+                if page.currentURL.contains("/sorry/") || text.localizedCaseInsensitiveContains("unusual traffic") { blocked = true; break }
+                let hrefs = await page.linkHrefs()
+                linkCount = hrefs.count
+                links = bricksetSetLinks(hrefs)
+                if !links.isEmpty || text.contains("did not match any documents") { break }
+                try await page.sleep(0.5)
+            }
+            if blocked {
                 log("Google is asking to check you're not a robot. Stopped looking up SKUs; the other "
                     + "\(skus.count - n) will be looked up next time (or answer Google's check in the browser and run again).")
                 break
             }
             var info: SKUInfo?
-            for link in bricksetSetLinks(await page.linkHrefs()).prefix(3) {
-                guard let url = URL(string: link), let html = try? await fetchHTML(url) else { continue }
+            var tried: [String] = []
+            for link in links.prefix(3) {
+                guard let url = URL(string: link) else { continue }
+                var html = ""
+                if let fetchHTML {
+                    html = (try? await fetchHTML(url)) ?? ""
+                } else if (try? await page.goto(link, timeout: 30)) != nil {
+                    await page.dismissInterstitials()
+                    html = await page.pageHTML()
+                }
                 if let found = parseBricksetSetPage(html, sku: sku, url: link) { info = found; break }
+                tried.append(html.isEmpty ? "\(link) didn't open" : "\(link) doesn't mention it")
             }
             cache[sku] = .some(info)
             try saveSKUCache(cache, to: cacheURL)
-            log("  [\(n + 1)/\(skus.count)] SKU \(sku): " + (info.map { "\($0.itemNumber) \($0.name)" } ?? "not found on Brickset"))
+            let why = links.isEmpty ? "Google showed no Brickset set pages (\(linkCount) links on its page)"
+                : "Google showed \(links.count) Brickset set page(s): " + tried.joined(separator: "; ")
+            log("  [\(n + 1)/\(skus.count)] SKU \(sku): " + (info.map { "\($0.itemNumber) \($0.name)" } ?? "not found -- \(why)"))
             if n + 1 < skus.count { try await page.sleep(delay) }
         }
         return applySKUInfo(purchases, cache)
