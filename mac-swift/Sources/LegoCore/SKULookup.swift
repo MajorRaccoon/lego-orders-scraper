@@ -47,11 +47,30 @@ public func saveSKUCache(_ cache: SKUCache, to url: URL) throws {
     try atomicWrite(url, text: JSONWriter.write(.object([("__version", .int(skuLookupVersion))] + pairs)))
 }
 
-/// The Google search for one SKU.
+public let googleHomeURL = "https://www.google.com/?hl=en"
+
+/// What gets typed into Google for one SKU: "6439890 site:brickset.com".
+public func googleQuery(forSKU sku: String) -> String { "\(sku) site:brickset.com" }
+
+/// The same search as an address (used only when Google's page has no search box).
 public func googleSearchURL(forSKU sku: String) -> String {
     var c = URLComponents(string: "https://www.google.com/search")!
-    c.queryItems = [URLQueryItem(name: "q", value: "\(sku) site:brickset.com"), URLQueryItem(name: "hl", value: "en")]
+    c.queryItems = [URLQueryItem(name: "q", value: googleQuery(forSKU: sku)), URLQueryItem(name: "hl", value: "en")]
     return c.url!.absoluteString
+}
+
+/// The other sites a results page links to (not the search engine itself), for the log.
+func resultSites(_ hrefs: [String]) -> [String] {
+    var out: [String] = []
+    for href in hrefs {
+        var link = href
+        if let c = URLComponents(string: href), c.path == "/url",
+           let target = c.queryItems?.first(where: { $0.name == "q" || $0.name == "url" })?.value { link = target }
+        guard let host = URLComponents(string: link)?.host?.lowercased(), !host.isEmpty,
+              !host.contains("google."), !host.contains("gstatic."), !host.hasSuffix("youtube.com") else { continue }
+        if !out.contains(host) { out.append(host) }
+    }
+    return out
 }
 
 /// The Brickset set pages among a results page's links, in order, without repeats. Google's own

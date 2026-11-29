@@ -128,6 +128,15 @@ final class FakeInsidersPage: PagedBrowserPage {
         if !url.contains("google.") { current = 0 }
     }
     func pageHTML() async -> String { "" }
+    var searchesTyped: [String] = []
+    func submitSearch(_ query: String) async -> Bool {
+        guard currentURL.contains("google.") else { return false }
+        searchesTyped.append(query)
+        var c = URLComponents(string: "https://www.google.com/search")!
+        c.queryItems = [URLQueryItem(name: "q", value: query)]
+        currentURL = blockedByGoogle ? "https://www.google.com/sorry/index" : c.url!.absoluteString
+        return true
+    }
     func linkHrefs() async -> [String] {
         guard let q = URLComponents(string: currentURL)?.queryItems?.first(where: { $0.name == "q" })?.value else { return [] }
         return searchResults.first { q.contains($0.key) }?.value ?? []
@@ -281,6 +290,8 @@ final class SKULookupTests: XCTestCase {
             "https://brickset.com/minifigs/sw0001",
         ])
         XCTAssertEqual(links, ["https://brickset.com/sets/40914-1/Retro-Jukebox", "https://brickset.com/sets/75427-1/SMART-Play"])
+        XCTAssertEqual(resultSites(["https://www.google.com/preferences", "https://www.google.com/url?q=https://www.reddit.com/r/x&sa=U",
+                                    "https://brickset.com/sets/40914-1", "https://www.reddit.com/r/y"]), ["www.reddit.com", "brickset.com"])
         XCTAssertTrue(googleSearchURL(forSKU: "6590870").hasPrefix("https://www.google.com/search?q=6590870%20site:brickset.com"))
     }
 
@@ -351,6 +362,7 @@ final class SKULookupScraperTests: XCTestCase {
         XCTAssertEqual(items.map(\.itemNumber), ["40914", nil, "75427"])
         XCTAssertEqual(items.map(\.name), ["Retro Jukebox", nil, "SMART Play: Throne Room Duel & A-Wing"])
         XCTAssertEqual(fetched, ["https://brickset.com/sets/40914-1/Retro-Jukebox", "https://brickset.com/sets/99999-1/Other-Set"])
+        XCTAssertEqual(page.searchesTyped, ["6590870 site:brickset.com", "6000009 site:brickset.com"])  // typed into Google
         let csv = try String(contentsOf: o.csvURL, encoding: .utf8)
         XCTAssertTrue(csv.contains(",40914,6590870,Retro Jukebox,0,https://brickset.com/sets/40914-1/Retro-Jukebox"))
 
