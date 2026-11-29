@@ -8,7 +8,7 @@ import Foundation
 
 public let skuLookupName = "lego_sku_lookup.json"
 /// Bumped when the lookup gets better: "not found" answers from an older version are tried again.
-public let skuLookupVersion = 3
+public let skuLookupVersion = 4
 
 /// What Brickset says about a SKU: the set number ("40914"), its name and the page it came from.
 public struct SKUInfo: Equatable {
@@ -72,6 +72,19 @@ func resultSites(_ hrefs: [String]) -> [String] {
     return out
 }
 
+/// For the log, when a search page had no Brickset links: where the browser ended up, the page's
+/// title, how many links it had and how its text starts (a consent or robot page shows up here).
+func describeSearchPage(url: String, html: String, text: String, linkCount: Int) -> String {
+    var place = url
+    if let c = URLComponents(string: url), let host = c.host { place = host + c.path }
+    var title = ""
+    if let g = Rx.search("<title[^>]*>([\\s\\S]*?)</title>", html), let raw = g[1] {
+        title = decodeHTMLEntities(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    let start = text.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+    return "page \(place.isEmpty ? "?" : place), title \"\(title)\", \(linkCount) link(s), text: \"\(String(start.prefix(120)))\""
+}
+
 /// A search on DuckDuckGo's plain results page (the first place the app looks).
 public func duckDuckGoURL(query: String) -> String {
     var c = URLComponents(string: "https://html.duckduckgo.com/html/")!
@@ -82,8 +95,14 @@ public func duckDuckGoURL(query: String) -> String {
 /// A search engine's redirect link -> where it goes: Google's "/url?q=..." and DuckDuckGo's "/l/?uddg=...".
 func redirectTarget(_ href: String) -> String {
     guard let c = URLComponents(string: href) else { return href }
-    if c.path == "/url", let t = c.queryItems?.first(where: { $0.name == "q" || $0.name == "url" })?.value { return t }
-    if let t = c.queryItems?.first(where: { $0.name == "uddg" })?.value { return t }
+    func value(_ name: String) -> String? {
+        guard let v = c.queryItems?.first(where: { $0.name == name })?.value, !v.isEmpty else { return nil }
+        return v
+    }
+    // Google's links can be "/url?q=<link>" or "/url?esrc=s&q=&rct=j&sa=U&url=<link>" (an empty q
+    // first), so take whichever one has the link.
+    if c.path == "/url", let t = value("url") ?? value("q") { return t }
+    if let t = value("uddg") { return t }
     return href
 }
 
