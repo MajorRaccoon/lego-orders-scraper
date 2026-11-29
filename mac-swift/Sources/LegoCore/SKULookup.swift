@@ -8,7 +8,7 @@ import Foundation
 
 public let skuLookupName = "lego_sku_lookup.json"
 /// Bumped when the lookup gets better: "not found" answers from an older version are tried again.
-public let skuLookupVersion = 2
+public let skuLookupVersion = 3
 
 /// What Brickset says about a SKU: the set number ("40914"), its name and the page it came from.
 public struct SKUInfo: Equatable {
@@ -72,10 +72,10 @@ func resultSites(_ hrefs: [String]) -> [String] {
     return out
 }
 
-/// The same search on DuckDuckGo's plain results page: the second try when Google shows no Brickset page.
-public func duckDuckGoSearchURL(forSKU sku: String) -> String {
+/// A search on DuckDuckGo's plain results page (the first place the app looks).
+public func duckDuckGoURL(query: String) -> String {
     var c = URLComponents(string: "https://html.duckduckgo.com/html/")!
-    c.queryItems = [URLQueryItem(name: "q", value: googleQuery(forSKU: sku))]
+    c.queryItems = [URLQueryItem(name: "q", value: query)]
     return c.url!.absoluteString
 }
 

@@ -374,7 +374,8 @@ final class SKULookupScraperTests: XCTestCase {
         XCTAssertEqual(items.map(\.name), ["Retro Jukebox", nil, "Mini Knight's Castle", "SMART Play: Throne Room Duel & A-Wing"])
         XCTAssertEqual(fetched, ["https://brickset.com/sets/40914-1/Retro-Jukebox", "https://brickset.com/sets/99999-1/Other-Set",
                                  "https://brickset.com/sets/40775-1/Mini-Knights-Castle"])
-        XCTAssertEqual(page.searchesTyped, ["6590870 site:brickset.com", "6000009 site:brickset.com", "6000012 site:brickset.com"])
+        // DuckDuckGo first (6000012 is found there); Google only for the SKUs DuckDuckGo didn't have.
+        XCTAssertEqual(page.searchesTyped, ["6590870 site:brickset.com", "6000009 site:brickset.com"])
         let csv = try String(contentsOf: o.csvURL, encoding: .utf8)
         XCTAssertTrue(csv.contains(",40914,6590870,Retro Jukebox,0,https://brickset.com/sets/40914-1/Retro-Jukebox"))
 
@@ -386,7 +387,7 @@ final class SKULookupScraperTests: XCTestCase {
         page.blockedByGoogle = true
         o.fresh = true  // retries the SKU that wasn't found
         _ = try await InsidersScraper(page: page, stop: StopFlag(), log: { log.append($0) }, waitForLogin: {}, fetchHTML: fetch).run(o)
-        XCTAssertTrue(log.contains { $0.contains("not a robot") })
+        XCTAssertTrue(log.contains { $0.contains("Google (6000009 site:brickset.com): asked for its robot check") })
         XCTAssertTrue(fetched.isEmpty)
     }
 }

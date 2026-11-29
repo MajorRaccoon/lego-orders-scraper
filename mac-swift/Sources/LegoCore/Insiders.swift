@@ -491,80 +491,100 @@ public final class InsidersScraper {
         return all
     }
 
-    /// For each SKU-only line not looked up before: search Google for "LEGO <SKU> site:brickset.com",
-    /// open the Brickset set pages found (up to 3) and keep the one that lists the SKU. Saves the
-    /// answers after each SKU, so a stopped run loses nothing.
+    /// For each SKU-only line not looked up before, search for "<SKU> site:brickset.com", open the
+    /// Brickset set pages found (up to 8 per search) and keep the one that mentions the SKU. Searches,
+    /// in order: DuckDuckGo with the SKU in quotes (exact matches), DuckDuckGo without quotes, then
+    /// Google (typed into its search box). Saves the answers after each SKU.
     func lookUpSKUs(_ purchases: [InsidersPurchase], cacheURL: URL, retryNotFound: Bool, delay: Double) async throws -> [InsidersPurchase] {
         var cache = loadSKUCache(cacheURL)
         let skus = skusToLookUp(purchases, cache, retryNotFound: retryNotFound)
         if skus.isEmpty { return applySKUInfo(purchases, cache) }
-        log("\nLooking up \(skus.count) SKU(s) on Brickset (through Google)...")
+        log("\nLooking up \(skus.count) SKU(s) on Brickset (through DuckDuckGo, then Google)...")
         for (n, sku) in skus.enumerated() {
             if stop.requested { log("Stopped -- the other SKUs will be looked up next time."); break }
-            // Search the way a person does: type into Google's search box. (Loading a ready-made
-            // search address, or clicking through banners, got unrelated results.)
-            let query = googleQuery(forSKU: sku)
-            if !page.currentURL.hasPrefix("https://www.google.") {
-                try await page.goto(googleHomeURL, timeout: 30)
-            }
-            if await !page.submitSearch(query) {
-                try await page.goto(googleSearchURL(forSKU: sku), timeout: 30)
-            }
-            // The results can take a moment to show up: look for Brickset links for up to 10 s.
-            var links: [String] = []
-            var linkCount = 0
-            var blocked = false
-            var resultHosts: [String] = []
-            for _ in 0..<20 {
-                let text = (try? await page.mainText()) ?? ""
-                if page.currentURL.contains("/sorry/") || text.localizedCaseInsensitiveContains("unusual traffic") { blocked = true; break }
-                let hrefs = await page.linkHrefs()
-                linkCount = hrefs.count
-                links = bricksetSetLinks(hrefs)
-                resultHosts = resultSites(hrefs)
-                if !links.isEmpty || text.contains("did not match any documents") { break }
-                try await page.sleep(0.5)
-            }
-            // Second try: DuckDuckGo's plain results page.
-            var duckNote = ""
-            if links.isEmpty && !blocked {
-                try await page.goto(duckDuckGoSearchURL(forSKU: sku), timeout: 30)
-                for _ in 0..<12 {
-                    let text = (try? await page.mainText()) ?? ""
-                    if text.contains("bots use DuckDuckGo too") { duckNote = "; DuckDuckGo asked for its robot check"; break }
-                    links = bricksetSetLinks(await page.linkHrefs())
-                    if !links.isEmpty { duckNote = " (found through DuckDuckGo)"; break }
-                    if text.contains("No results") || text.contains("No  results") { duckNote = "; DuckDuckGo found none"; break }
-                    try await page.sleep(0.5)
-                }
-                if links.isEmpty && duckNote.isEmpty { duckNote = "; DuckDuckGo showed no Brickset set pages either" }
-            }
-            if blocked {
-                log("Google is asking to check you're not a robot. Stopped looking up SKUs; the other "
-                    + "\(skus.count - n) will be looked up next time (or answer Google's check in the browser and run again).")
-                break
-            }
             var info: SKUInfo?
-            var tried: [String] = []
-            for link in links.prefix(3) {
-                guard let url = URL(string: link) else { continue }
-                var html = ""
-                if let fetchHTML {
-                    html = (try? await fetchHTML(url)) ?? ""
-                } else if (try? await page.goto(link, timeout: 30)) != nil {
-                    html = await page.pageHTML()
+            var source = ""
+            var notes: [String] = []
+            var checked = Set<String>()
+            var robotChecks = 0
+            let searches: [(engine: String, query: String)] = [
+                ("DuckDuckGo", "\"\(sku)\" site:brickset.com"),
+                ("DuckDuckGo", googleQuery(forSKU: sku)),
+                ("Google", googleQuery(forSKU: sku)),
+            ]
+            for search in searches where info == nil {
+                let found = search.engine == "Google" ? try await googleLinks(search.query) : try await duckDuckGoLinks(search.query)
+                if found.robotCheck { robotChecks += 1 }
+                let fresh = found.links.filter { !checked.contains($0) }.prefix(8)
+                if fresh.isEmpty {
+                    notes.append("\(search.engine) (\(search.query)): \(found.note)")
+                    continue
                 }
-                if let found = parseBricksetSetPage(html, sku: sku, url: link) { info = found; break }
-                tried.append(html.isEmpty ? "\(link) didn't open" : "\(link) doesn't mention it")
+                var rejected = 0
+                for link in fresh {
+                    checked.insert(link)
+                    guard let url = URL(string: link) else { continue }
+                    var html = ""
+                    if let fetchHTML {
+                        html = (try? await fetchHTML(url)) ?? ""
+                    } else if (try? await page.goto(link, timeout: 30)) != nil {
+                        html = await page.pageHTML()
+                    }
+                    if let hit = parseBricksetSetPage(html, sku: sku, url: link) { info = hit; source = search.engine; break }
+                    rejected += 1
+                }
+                if info == nil { notes.append("\(search.engine) (\(search.query)): \(rejected) Brickset page(s), none mention it") }
             }
             cache[sku] = .some(info)
             try saveSKUCache(cache, to: cacheURL)
-            let why = links.isEmpty
-                ? "Google showed no Brickset set pages (\(linkCount) links; results from: \(resultHosts.prefix(4).joined(separator: ", ")))\(duckNote)"
-                : "\(links.count) Brickset set page(s)\(duckNote): " + tried.joined(separator: "; ")
-            log("  [\(n + 1)/\(skus.count)] SKU \(sku): " + (info.map { "\($0.itemNumber) \($0.name)\(duckNote)" } ?? "not found -- \(why)"))
+            log("  [\(n + 1)/\(skus.count)] SKU \(sku): "
+                + (info.map { "\($0.itemNumber) \($0.name) (found through \(source))" } ?? "not found -- " + notes.joined(separator: "; ")))
+            if robotChecks >= 2 && info == nil {
+                log("DuckDuckGo and Google both asked for their robot check. Stopped looking up SKUs; the other "
+                    + "\(skus.count - n - 1) will be looked up next time.")
+                break
+            }
             if n + 1 < skus.count { try await page.sleep(delay) }
         }
         return applySKUInfo(purchases, cache)
+    }
+
+    /// DuckDuckGo's plain results page for `query`: the Brickset set links on it, or why there are none.
+    func duckDuckGoLinks(_ query: String) async throws -> (links: [String], note: String, robotCheck: Bool) {
+        try await page.goto(duckDuckGoURL(query: query), timeout: 30)
+        for _ in 0..<12 {
+            let text = (try? await page.mainText()) ?? ""
+            if text.contains("bots use DuckDuckGo too") { return ([], "asked for its robot check", true) }
+            let links = bricksetSetLinks(await page.linkHrefs())
+            if !links.isEmpty { return (links, "", false) }
+            if text.contains("No results") || text.contains("No  results") { return ([], "no results", false) }
+            try await page.sleep(0.5)
+        }
+        return ([], "no Brickset set pages", false)
+    }
+
+    /// Google's results for `query`, typed into its search box like a person (the search address is
+    /// only a fallback): the Brickset set links, or why there are none.
+    func googleLinks(_ query: String) async throws -> (links: [String], note: String, robotCheck: Bool) {
+        if !page.currentURL.hasPrefix("https://www.google.") { try await page.goto(googleHomeURL, timeout: 30) }
+        if await !page.submitSearch(query) {
+            var c = URLComponents(string: "https://www.google.com/search")!
+            c.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "hl", value: "en")]
+            try await page.goto(c.url!.absoluteString, timeout: 30)
+        }
+        var sites: [String] = []
+        for _ in 0..<20 {
+            let text = (try? await page.mainText()) ?? ""
+            if page.currentURL.contains("/sorry/") || text.localizedCaseInsensitiveContains("unusual traffic") {
+                return ([], "asked for its robot check", true)
+            }
+            let hrefs = await page.linkHrefs()
+            let links = bricksetSetLinks(hrefs)
+            if !links.isEmpty { return (links, "", false) }
+            sites = resultSites(hrefs)
+            if text.contains("did not match any documents") { break }
+            try await page.sleep(0.5)
+        }
+        return ([], "no Brickset set pages (results from: \(sites.prefix(4).joined(separator: ", ")))", false)
     }
 }

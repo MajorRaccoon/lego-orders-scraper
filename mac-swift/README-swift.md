@@ -55,7 +55,7 @@ Switch **Fetch** at the top of the window to **Insiders points** to read your LE
   - **Once per SKU:** answers go in `lego_sku_lookup.json`, so later runs only search new SKUs. **Refetch everything** also retries the ones not found before.
   - **Not looked up:** lines that already have a name, such as parts and boxes ("BRICK 1X3"). They aren't sets, so they're not on Brickset.
   - **If Google asks you to prove you're not a robot,** the app stops searching and does the rest next run. You can also answer the check in the browser panel and run again.
-  - **How it searches:** the app types the search into Google's search box, as you would. When Google shows no Brickset page, it tries the same search on DuckDuckGo. Each "not found" line in the log says why.
+  - **How it searches:** it uses DuckDuckGo first, with the SKU in quotes (`"6590870" site:brickset.com`) so only exact matches count, then without quotes. Google comes last, with the search typed into its search box. Each search checks up to 8 Brickset pages. Each "not found" line in the log says what every search found.
   - **No web search for receipt SKUs:** in **LEGO Mail Orders**, turn on **Save receipt SKUs for Insiders points** (off by default) and run it once. It saves the Article (SKU) → set number and name from your PDF receipts into the same `lego_sku_lookup.json`. With both apps saving to the same folder, those SKUs are known without searching.
 
 ## If orders come out wrong

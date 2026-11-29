@@ -132,41 +132,19 @@ public func parseLegoEmail(_ m: MailMessage, source: String = "", attachmentText
 }
 
 /// Current order confirmations show no item numbers, but each item's picture is named after its
-/// set number (".../75427_Prod.png") and comes just before the item's name in the HTML. Each
-/// picture gives its number to the first item name after it (and before the next picture).
-/// Items with no such picture (often gifts) keep no number.
+/// set number (".../75447_Prod.png"). Where a picture sits in the HTML doesn't reliably tell which
+/// item it belongs to (an order with two sets got them swapped), so a picture's number is used
+/// only when it can't be wrong: the email has exactly one such picture and exactly one item without
+/// a number that isn't a free gift.
 func itemNumbersFromPictures(_ items: [LegoOrderLine], html: String) -> [LegoOrderLine] {
-    guard !html.isEmpty, items.contains(where: { $0.itemNumber == nil }) else { return items }
-    let page = matchText(decodeHTMLEntities(html))
-    let ns = page as NSString
-    let pictures = MRx.compile("<img[^>]+src=\"[^\"]*/(\\d{4,7})(?:_[a-z0-9]+)?\\.(?:png|jpe?g|webp)")
-        .matches(in: page, range: NSRange(location: 0, length: ns.length))
-        .map { (position: $0.range.location, number: ns.substring(with: $0.range(at: 1))) }
-    guard !pictures.isEmpty else { return items }
+    guard !html.isEmpty else { return items }
+    let unnumbered = items.indices.filter { items[$0].itemNumber == nil && !items[$0].isFreeGift && !items[$0].isGiftCard }
+    guard unnumbered.count == 1 else { return items }
+    let numbers = Set(MRx.findAll("<img[^>]+src=\"[^\"]*/(\\d{4,7})(?:_[a-z0-9]+)?\\.(?:png|jpe?g|webp)", decodeHTMLEntities(html)))
+    guard numbers.count == 1, let number = numbers.first else { return items }
     var out = items
-    var numbered = Set<Int>()
-    for (k, picture) in pictures.enumerated() {
-        let end = k + 1 < pictures.count ? pictures[k + 1].position : ns.length
-        let window = NSRange(location: picture.position, length: end - picture.position)
-        var nearest: (index: Int, position: Int)?
-        for i in out.indices where out[i].itemNumber == nil && !numbered.contains(i) {
-            let key = String(matchText(out[i].name).prefix(12))
-            guard key.count >= 4 else { continue }
-            let found = ns.range(of: key, options: [], range: window)
-            if found.location != NSNotFound, nearest.map({ found.location < $0.position }) ?? true {
-                nearest = (i, found.location)
-            }
-        }
-        if let n = nearest { out[n.index].itemNumber = picture.number; numbered.insert(n.index) }
-    }
+    out[unnumbered[0]].itemNumber = number
     return out
-}
-
-/// Lowercase, no ™/®/©, straight apostrophes, single spaces: for finding an item's name in HTML.
-private func matchText(_ s: String) -> String {
-    let plain = s.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
-        .replacingOccurrences(of: "™", with: "").replacingOccurrences(of: "®", with: "").replacingOccurrences(of: "©", with: "")
-    return MRx.replace("\\s+", in: plain, with: " ")
 }
 
 /// The parsers find the price of one item. Orders store the price of the whole line
