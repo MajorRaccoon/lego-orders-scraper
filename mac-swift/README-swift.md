@@ -43,6 +43,8 @@ Also under **Advanced**:
 
 ## LEGO Insiders points
 
+(The Windows app, the web UI and the command line have it too: **What to fetch** on the page, or `--insiders`. Same files and logic.)
+
 Switch **Fetch** at the top of the window to **Insiders points** to read your LEGO Insiders **Points History** (lego.com → Account → Points History → Purchases Made) instead of the order history:
 
 - **Every purchase that earned points**, both online orders (`WEB_T…`, with their order number) and LEGO Store purchases (`LBR_…`), which the order history doesn't have.

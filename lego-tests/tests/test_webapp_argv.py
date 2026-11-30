@@ -104,4 +104,10 @@ argv4 = build_argv({"since_date": "1/5/2026"})
 assert argv4 == ["--since-date", "1/5/2026"], argv4
 print("Valid single-digit MM/DD/YYYY since_date is accepted as-is: OK")
 
+# "What to fetch: LEGO Insiders points" -> --insiders, plus the two SKU options when turned off.
+assert build_argv({"mode": "insiders", "sku_lookup": True, "use_sku_file": True}) == ["--insiders"]
+assert build_argv({"mode": "insiders", "sku_lookup": False, "use_sku_file": False}) == ["--insiders", "--no-sku-lookup", "--ignore-sku-file"]
+assert build_argv({"mode": "orders", "sku_lookup": False, "use_sku_file": False}) == []
+print("Insiders points mode and its SKU options map to --insiders / --no-sku-lookup / --ignore-sku-file: OK")
+
 print("\nALL WEBAPP BUILD_ARGV TESTS PASSED")

@@ -10,7 +10,7 @@ The HTML report lists every order with its items: item number, quantity, the **p
 
 | App | Where | Icon | What it reads |
 |---|---|---|---|
-| **LEGO Order Scraper** | Mac (Swift), Windows, command line, web UI, Docker | red 3×2 brick | Your order history on LEGO.com. The Mac app can also read your **LEGO Insiders points** history. |
+| **LEGO Order Scraper** | Mac (Swift), Windows, command line, web UI, Docker | red 3×2 brick | Your order history on LEGO.com, or your **LEGO Insiders points** history. |
 | **LEGO Mail Orders** | Mac | blue 2×2 brick | Your LEGO Shop emails and PDF receipts in Apple Mail. No LEGO.com login. |
 | **LEGO Orders** | iPhone and iPad (TestFlight) | red 3×2 brick | The same as the Mac LEGO Order Scraper: orders and Insiders points. |
 
@@ -21,7 +21,7 @@ It reads LEGO.com through a real web browser. **You log in to LEGO.com yourself*
 - **Command line, web UI, Docker and the Windows app** drive a Chromium browser with [Playwright](https://playwright.dev/python/), which is written in Python.
 - **The macOS app** is written in Swift and uses Apple's built-in **WebKit**, the engine behind Safari, inside its own window. It needs no Python, no Playwright and no Chromium download.
 
-Both read the same pages and produce identical order files. The tests check this. **LEGO Insiders points** (below) is only in the Swift apps: Mac, iPhone and iPad.
+Both read the same pages and produce identical files, for orders and for LEGO Insiders points. The tests check this.
 
 There are five ways to run it:
 
@@ -80,6 +80,7 @@ python3 lego_orders_scraper.py --no-html                 # skip the HTML report
 python3 lego_orders_scraper.py --headless                # no browser window (only once logged in)
 python3 lego_orders_scraper.py --fresh                   # ignore saved progress, refetch everything
 python3 lego_orders_scraper.py --no-tracking             # leave tracking numbers out of the files
+python3 lego_orders_scraper.py --insiders                # LEGO Insiders points instead of orders (see below)
 python3 lego_orders_scraper.py --version
 ```
 
@@ -101,12 +102,26 @@ python3 lego_orders_scraper.py --version
 | `--load-more-delay SEC` | `1.2` | Wait after each "Load More" click on the order list. |
 | `--load-more-final-wait SEC` | `5.0` | How long to wait for "Load More" to reappear before assuming the list is done. Raise it if orders get cut off. |
 | `--cookie-source PATH` | — | Reuse the LEGO login from another signed-in Chrome profile instead of logging in. See below. |
+| `--insiders` | off | Read your LEGO Insiders **Points History** instead of the order history. See [LEGO Insiders points](#lego-insiders-points). |
+| `--no-sku-lookup` | off | With `--insiders`: don't search Brickset for lines that only have a SKU. Answers already in `lego_sku_lookup.json` are still used. |
+| `--ignore-sku-file` | off | With `--insiders`: don't use the answers already in `lego_sku_lookup.json`; look every SKU up again. New answers are still added to the file. |
 
 ### Resuming and interruptions
 
 The JSON and CSV files are saved after **every** order. If you press Ctrl+C or the run stops, run the same command again: it skips orders it already has and fetches only what's missing. A single order that fails to load is skipped and retried next run.
 
 If a saved order's status changes on LEGO's My Orders list (for example **In Process** → **Shipped**), the next run re-reads that order's detail page, so item statuses and tracking numbers stay current. Its saved details are kept if that re-read fails, and it's retried next run. Orders older than the since date aren't re-read, but their status is still updated.
+
+### LEGO Insiders points
+
+`--insiders` reads your LEGO Insiders **Points History** (lego.com → Account → Points History → Purchases Made) instead of the order history: every purchase that earned points, both online orders and **LEGO Store** purchases (which the order history doesn't have), with each invoice and the points each item earned. The page shows points, not prices.
+
+- It saves `lego_insiders_purchases.json`, `.csv` (one row per item) and `.html` (points by year, and every purchase with its items).
+- `--since-date` defaults to **01/01/2010** here, so every purchase is read, and `--max-orders` counts purchases.
+- It reads every page, newest first, saving after each one. Later runs stop at the first page of purchases saved before, once an earlier run has read all the way back (`lego_insiders_progress.json` remembers how far). `--fresh` reads every page again.
+- **SKU-only lines** ("SKU: 6590870") get their set number and name from Brickset. The scraper searches DuckDuckGo (the SKU in quotes, then without), then Google's Web results, then Google with `-ai`, and keeps the Brickset set page that lists the SKU. Answers go in `lego_sku_lookup.json`, so each SKU is looked up once; LEGO Mail Orders can also fill that file from your receipts.
+
+Same files and logic as the Mac app, so both can use the same folder. More detail: [`mac-swift/README-swift.md`](mac-swift/README-swift.md#lego-insiders-points).
 
 ### Reusing your Chrome login (`--cookie-source`)
 
@@ -138,6 +153,7 @@ python3 lego_orders_webapp.py --no-browser     # don't auto-open a browser tab
 - On first run a Chromium window opens. Log in there, then click **"I've logged in, continue"** on the web page.
 - **Save files to** starts with the data folder. Click **Browse…** to pick another folder in your system's folder dialog, or **Use default** to go back. The page remembers your choice. (Hidden in Docker, where files stay in the data volume.)
 - The **HTML report file name** box starts as `lego_orders.html`. Clear it to skip the report.
+- **What to fetch: Orders / LEGO Insiders points** is `--insiders`. In Insiders mode the file names and since date switch to the Insiders ones, and two more checkboxes appear: **Look up SKUs on Brickset (via DuckDuckGo and Google)** (off = `--no-sku-lookup`) and **Use LEGO SKU lookup file (if available)** (off = `--ignore-sku-file`). The page remembers the mode.
 - The **Leave out tracking numbers** checkbox is the same as `--no-tracking`.
 - **Clear log file** (only in the Windows app and the older Python Mac app, which keep a log file): empties the log when you click **Start**, so it holds only that run. The page remembers the choice.
 - **Stop** asks the scraper to finish gracefully. Clicking it a second time stops it immediately.
@@ -268,6 +284,7 @@ A double-clickable Windows app (Windows 10 or 11), built for both x64 PCs and AR
 
 - **Get it:** from the repo's **Releases** page, or from the latest run of the **Windows app** workflow on the **Actions** tab. Choose **x64** for most PCs (Intel or AMD), or **arm64** for Windows on ARM (for example Snapdragon laptops).
 - **Use it:** unzip it, keep the folder together, and double-click **LEGO Order Scraper.exe**. If SmartScreen warns, click **More info → Run anyway**.
+- **What to fetch** on the page switches between your orders and your **LEGO Insiders points**, the same as the web UI.
 - Data and log: `%LOCALAPPDATA%\LEGO Order Scraper\`. To save the files elsewhere, use **Save files to → Browse…** on the page. Tick **Clear log file** to empty the log at each **Start**. Quit with **Quit app** on the page, or by closing the console window.
 
 Full details: [`windows-app/README-windows.md`](windows-app/README-windows.md).
@@ -284,9 +301,9 @@ On a Mac, every version saves these in `~/Library/Application Support/LEGO Order
 | `lego_orders.csv` | One row per item. Opens in Excel / Numbers / Google Sheets. (Before scraper v36 it was called `lego_order_items.csv`; an old file of that name is renamed automatically.) |
 | `lego_orders.html` | Self-contained report (all orders, items, a monthly spending table and per-year bar charts). Just open it in a browser. Written every run unless you use `--no-html`. |
 | `lego_mail_orders.json` / `.csv` / `.html` | The same three files from **LEGO Mail Orders**. Different names, so the two apps never overwrite each other. |
-| `lego_insiders_purchases.json` / `.csv` / `.html` | Insiders points mode (Mac, iPhone, iPad): every purchase, its invoices and the points each item earned. |
+| `lego_insiders_purchases.json` / `.csv` / `.html` | Insiders points mode (every version): every purchase, its invoices and the points each item earned. |
 | `lego_insiders_progress.json` | How far back Insiders points mode has read, so later runs can stop early. |
-| `lego_sku_lookup.json` | SKU → set number and name, from Brickset lookups and (optionally) your receipts. Shared by both Mac apps when they save to the same folder. |
+| `lego_sku_lookup.json` | SKU → set number and name, from Brickset lookups and (optionally) your receipts. Shared by every app that saves to the same folder. |
 
 Prices: each item has `regular_price` and `sale_price`. They're equal when the item wasn't on sale, and both are empty for free gifts. Like LEGO.com, they're for the whole line: 2 of a $219.99 set is 439.98. The HTML report shows the price of one and the line total.
 

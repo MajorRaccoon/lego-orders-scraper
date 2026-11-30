@@ -149,13 +149,14 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeoutError
 
-__version__ = "49"  # bump by 1 with every change to this script
+__version__ = "50"  # bump by 1 with every change to this script
 
 # --since-date value used when the option isn't given on the command line
 # (MM/DD/YYYY). Pass --since-date all to turn the cutoff off entirely.
@@ -2333,6 +2334,957 @@ def write_html_report(orders, html_path, include_tracking=True):
     _atomic_write(html_path, _write_html)
 
 
+# ---------------------------------------------------------------------------
+# LEGO Insiders points (--insiders)
+#
+# The Insiders "Points History" lists every purchase that earned points, online (WEB_T...) and in
+# LEGO Stores (LBR_...), with its invoices and the points each item earned. It shows points, not
+# prices. Ten purchases per page, with page buttons (1 2 3 ... 24) at the bottom.
+#
+# Page text (one value per line):
+#     Purchase Date    Purchase    Points Earned
+#     11/27/2026    WEB_T100000001
+#     Invoice: WEB_5550000001
+#     +1142
+#     SKU: 6000001
+#     +182
+#     Item 75444 AT-RT Attack
+#     +234
+#     Item SPECIAL BOX, NO. 43 SKU: 6535979
+#     +0
+#
+# Same files, format and logic as the Mac app's (mac-swift/Sources/LegoCore/Insiders.swift and
+# SKULookup.swift); lego-tests/tests/test_swift_parity.py checks they match.
+# ---------------------------------------------------------------------------
+
+INSIDERS_PURCHASES_URL = f"{BASE}/en-us/insiders/account#purchased"
+INSIDERS_DEFAULT_SINCE_DATE = "01/01/2010"  # early enough to read every purchase
+INSIDERS_JSON_NAME = "lego_insiders_purchases.json"
+INSIDERS_CSV_NAME = "lego_insiders_purchases.csv"
+INSIDERS_HTML_NAME = "lego_insiders_purchases.html"
+INSIDERS_PROGRESS_NAME = "lego_insiders_progress.json"  # how far back earlier runs have read
+SKU_LOOKUP_NAME = "lego_sku_lookup.json"
+# Bumped when the lookup gets better: "not found" answers from an older version are tried again.
+SKU_LOOKUP_VERSION = 5
+
+
+class InsidersItem:
+    """One line under an invoice: a set ("Item 75444 AT-RT Attack"), a part or bag ("Item BRICK
+    1X3 SKU: 362201"), or just LEGO's article number ("SKU: 6000001"), with the points it earned.
+    brickset_url: for a line that had only a SKU, the Brickset page its set number and name came from."""
+
+    def __init__(self, item_number=None, sku=None, name=None, points=0, brickset_url=None):
+        self.item_number, self.sku, self.name, self.points, self.brickset_url = item_number, sku, name, points, brickset_url
+
+    def to_dict(self):
+        return {"item_number": self.item_number, "sku": self.sku, "name": self.name, "points": self.points,
+                "brickset_url": self.brickset_url}
+
+    @classmethod
+    def from_dict(cls, d):
+        def s(key):
+            v = d.get(key)
+            return v if isinstance(v, str) else None
+        points = d.get("points")
+        return cls(s("item_number"), s("sku"), s("name"), points if isinstance(points, int) and not isinstance(points, bool) else 0,
+                   s("brickset_url"))
+
+
+class InsidersInvoice:
+    def __init__(self, number, points, items=None):
+        self.number, self.points, self.items = number, points, list(items or [])
+
+    def to_dict(self):
+        return {"invoice": self.number, "points": self.points, "items": [i.to_dict() for i in self.items]}
+
+    @classmethod
+    def from_dict(cls, d):
+        items = d.get("items")
+        points = d.get("points")
+        number = d.get("invoice")
+        return cls(number if isinstance(number, str) else "",
+                   points if isinstance(points, int) and not isinstance(points, bool) else 0,
+                   [InsidersItem.from_dict(i) for i in items if isinstance(i, dict)] if isinstance(items, list) else [])
+
+
+class InsidersPurchase:
+    """purchase_id as shown: "WEB_T100000101" (an online order) or
+    "LBR_20261115_0001_1_LEGO0000000001" (a LEGO Store). date as shown: "11/27/2026"."""
+
+    def __init__(self, purchase_id, date, invoices=None):
+        self.purchase_id, self.date, self.invoices = purchase_id, date, list(invoices or [])
+
+    @property
+    def order_number(self):
+        """The LEGO.com order number of an online purchase ("T100000101"), else None."""
+        m = re.search(r"(T\d{6,12})", self.purchase_id)
+        return m.group(1) if m else None
+
+    @property
+    def channel(self):
+        if self.purchase_id.startswith("WEB_"):
+            return "Online"
+        if self.purchase_id.startswith("LBR_"):
+            return "LEGO Store"
+        return "Other"
+
+    @property
+    def points(self):
+        return sum(inv.points for inv in self.invoices)
+
+    @property
+    def items(self):
+        return [it for inv in self.invoices for it in inv.items]
+
+    @property
+    def simple_date(self):
+        m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", self.date)
+        if not m:
+            return None
+        try:
+            return datetime.date(int(m.group(3)), int(m.group(1)), int(m.group(2)))
+        except ValueError:
+            return None
+
+    def to_dict(self):
+        return {"purchase_id": self.purchase_id, "date": self.date, "channel": self.channel,
+                "order_number": self.order_number, "points": self.points,
+                "invoices": [inv.to_dict() for inv in self.invoices]}
+
+    @classmethod
+    def from_dict(cls, d):
+        pid = d.get("purchase_id")
+        if not isinstance(pid, str):
+            return None
+        invoices = d.get("invoices")
+        date = d.get("date")
+        return cls(pid, date if isinstance(date, str) else "",
+                   [InsidersInvoice.from_dict(i) for i in invoices if isinstance(i, dict)] if isinstance(invoices, list) else [])
+
+
+def _insiders_item(rest):
+    """"75444 AT-RT Attack" -> number + name; "SPECIAL BOX, NO. 43 SKU: 6535979" -> name + SKU."""
+    def clean(s):
+        return re.sub(r"\s+", " ", _clean_item_name(s)).strip(" \t")
+    m = re.fullmatch(r"(.*?)\s*SKU:\s*(\S+)", rest)
+    if m:
+        return InsidersItem(sku=m.group(2), name=clean(m.group(1)) if m.group(1) else None)
+    m = re.fullmatch(r"(\d{3,8})\s+(.+)", rest)
+    if m:
+        return InsidersItem(item_number=m.group(1), name=clean(m.group(2)))
+    return InsidersItem(name=clean(rest))
+
+
+def parse_insiders_purchases(text):
+    """Every purchase on one Points History page, in page order (newest first)."""
+    purchases = []
+    pending = None  # ("invoice", number) or ("item", InsidersItem)
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("Communication Language Preference"):
+            break
+        m = re.fullmatch(r"(\d{1,2}/\d{1,2}/\d{4})\s+([A-Z]{2,6}_\S+)", line)
+        if m:
+            purchases.append(InsidersPurchase(m.group(2), m.group(1)))
+            pending = None
+            continue
+        if not purchases:
+            continue
+        m_inv = re.fullmatch(r"Invoice:\s*(\S+)", line)
+        m_sku = re.fullmatch(r"SKU:\s*(\S+)", line)
+        m_item = re.fullmatch(r"Item\s+(.+)", line)
+        m_pts = re.fullmatch(r"([+\-−])\s*([\d,]+)", line)
+        if m_inv:
+            pending = ("invoice", m_inv.group(1))
+        elif m_sku:
+            pending = ("item", InsidersItem(sku=m_sku.group(1)))
+        elif m_item:
+            pending = ("item", _insiders_item(m_item.group(1)))
+        elif m_pts and m_pts.group(2).replace(",", "").isdigit():
+            value = int(m_pts.group(2).replace(",", ""))
+            points = value if m_pts.group(1) == "+" else -value
+            current = purchases[-1]
+            if pending and pending[0] == "invoice":
+                current.invoices.append(InsidersInvoice(pending[1], points))
+            elif pending and pending[0] == "item":
+                item = pending[1]
+                item.points = points
+                if not current.invoices:
+                    current.invoices.append(InsidersInvoice("", 0))
+                current.invoices[-1].items.append(item)
+            pending = None
+    return purchases
+
+
+def merge_insiders_purchases(fresh, previous):
+    """Purchases from this run first, then saved ones not seen this time; newest first by date."""
+    seen = {p.purchase_id for p in fresh}
+    combined = list(fresh) + [p for p in previous if p.purchase_id not in seen]
+
+    def key(pair):
+        idx, p = pair
+        d = p.simple_date
+        return (0, -d.toordinal(), idx) if d else (1, 0, idx)
+    return [p for _, p in sorted(enumerate(combined), key=key)]
+
+
+def load_insiders_purchases(json_path):
+    try:
+        data = json.loads(Path(json_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [p for p in (InsidersPurchase.from_dict(d) for d in data if isinstance(d, dict)) if p]
+
+
+INSIDERS_CSV_HEADER = ["purchase_date", "purchase_id", "channel", "order_number", "purchase_points",
+                       "invoice", "invoice_points", "item_number", "sku", "item_name", "item_points", "brickset_url"]
+
+
+def write_insiders_outputs(purchases, json_path, csv_path, html_path=None):
+    """Writes the JSON, CSV (one row per item) and, optionally, HTML files, each atomically."""
+    def _write_json(tmp):
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump([p.to_dict() for p in purchases], f, indent=2, ensure_ascii=False)
+    _atomic_write(json_path, _write_json)
+
+    def _write_csv(tmp):
+        with open(tmp, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(INSIDERS_CSV_HEADER)
+            for p in purchases:
+                head = [p.date, p.purchase_id, p.channel, p.order_number or "", str(p.points)]
+                wrote = False
+                for inv in p.invoices:
+                    for it in inv.items:
+                        writer.writerow(head + [inv.number, str(inv.points), it.item_number or "", it.sku or "",
+                                                it.name or "", str(it.points), it.brickset_url or ""])
+                        wrote = True
+                if not wrote:
+                    writer.writerow(head + [""] * 7)
+    _atomic_write(csv_path, _write_csv)
+
+    if html_path:
+        def _write_html(tmp):
+            with open(tmp, "w", encoding="utf-8", newline="") as f:
+                f.write(render_insiders_html(purchases))
+        _atomic_write(html_path, _write_html)
+
+
+def render_insiders_html(purchases):
+    title = "LEGO Insiders Purchases"
+    generated_at = datetime.datetime.now().strftime("%B %d, %Y at %I:%M %p")
+    total_points = sum(p.points for p in purchases)
+    online = sum(1 for p in purchases if p.channel == "Online")
+    store = sum(1 for p in purchases if p.channel == "LEGO Store")
+    stats = "".join(
+        f'<div class="stat"><div class="n">{_esc(n)}</div><div class="l">{_esc(label)}</div></div>'
+        for n, label in ((f"{len(purchases):,}", "Purchases"), (f"{total_points:,}", "Points earned"),
+                         (f"{online:,}", "Online"), (f"{store:,}", "LEGO Store"))
+    )
+
+    by_year = {}
+    for p in purchases:
+        d = p.simple_date
+        if d:
+            count, pts = by_year.get(d.year, (0, 0))
+            by_year[d.year] = (count + 1, pts + p.points)
+    year_rows = "".join(
+        f'<tr><td>{y}</td><td class="num">{by_year[y][0]}</td><td class="num">{by_year[y][1]:,}</td></tr>'
+        for y in sorted(by_year, reverse=True)
+    )
+    year_table = "" if not by_year else (
+        '<h2 class="section-title">Points by year</h2>\n'
+        '<div class="monthly-wrap"><table class="monthly-table"><thead><tr><th>Year</th><th>Purchases</th><th>Points</th></tr></thead>'
+        f"<tbody>{year_rows}</tbody></table></div>\n"
+    )
+
+    index = "".join(
+        f'<tr><td><a href="#p-{_esc(p.purchase_id)}">{_esc(p.date)}</a></td><td>{_esc(p.order_number or p.purchase_id)}</td>'
+        f'<td>{_esc(p.channel)}</td><td class="num">{p.points:,}</td><td class="num">{len(p.items)}</td></tr>'
+        for p in purchases
+    )
+
+    sections = []
+    for p in purchases:
+        link = ""
+        if p.order_number:
+            url = ORDER_DETAIL_URL.format(order_number=p.order_number)
+            link = f'<p class="order-link"><a href="{_esc(url)}" target="_blank" rel="noopener">View order on LEGO.com &rarr;</a></p>'
+        invoices = ""
+        for inv in p.invoices:
+            rows = ""
+            for it in inv.items:
+                name = (f'<a href="{_esc(it.brickset_url)}" target="_blank" rel="noopener">{_esc(it.name or "—")}</a>'
+                        if it.brickset_url is not None else _esc(it.name or "—"))
+                rows += (f'<tr><td class="item-name">{name}</td><td class="item-number">{_esc(it.item_number or "—")}</td>'
+                         f'<td class="item-number">{_esc(it.sku or "—")}</td><td class="num">{it.points:,}</td></tr>')
+            table = "" if not inv.items else (
+                '<table class="items-table"><thead><tr><th>Item</th><th>Item #</th><th>SKU</th><th>Points</th></tr></thead>'
+                f"<tbody>{rows}</tbody></table>"
+            )
+            invoices += f'<p class="no-detail">Invoice {_esc(inv.number or "—")}: {inv.points:,} points</p>' + table
+        sections.append(
+            f'<section class="order" id="p-{_esc(p.purchase_id)}"><div class="order-head">'
+            f'<h2>{_esc(p.order_number or p.purchase_id)}</h2><span class="badge">{_esc(p.channel)}</span>'
+            f'<span class="date">{_esc(p.date)}</span><span class="total">{p.points:,} points</span></div>'
+            + link + invoices
+            + '<p class="back-to-top"><a href="#top">&uarr; Back to top</a></p></section>'
+        )
+
+    body = ('<p class="no-detail">No purchases found.</p>\n' if not purchases else
+            '<table class="index-table"><thead><tr><th>Date</th><th>Purchase</th><th>Where</th><th>Points</th><th>Items</th></tr></thead>'
+            f"<tbody>{index}</tbody></table>\n" + "\n".join(sections) + "\n")
+    return (
+        "<!doctype html>\n"
+        '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f"<title>{_esc(title)}</title>\n" + _HTML_STYLE + "</head>\n<body>\n"
+        '<div class="wrap">\n'
+        f'<h1 id="top">{_esc(title)}</h1>\n'
+        f'<p class="generated">Generated {_esc(generated_at)}</p>\n'
+        f'<div class="stats">{stats}</div>\n'
+        '<p class="monthly-note">From the LEGO Insiders Points History page. It shows points, not prices; '
+        "points are added once an order ships.</p>\n"
+        + year_table + body
+        + "</div>\n</body>\n</html>\n"
+    )
+
+
+# How far back the saved purchases are complete: "all" (every page) or a date.
+
+def _coverage_covers(coverage, since):
+    """Does `coverage` cover a run that wants purchases back to `since` (None = every purchase)?"""
+    if coverage == "all":
+        return True
+    if isinstance(coverage, datetime.date):
+        return since is not None and coverage <= since
+    return False
+
+
+def _coverage_union(a, b):
+    if a == "all" or b == "all":
+        return "all"
+    if isinstance(a, datetime.date) and isinstance(b, datetime.date):
+        return min(a, b)
+    return a if a is not None else b
+
+
+def load_insiders_coverage(path):
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8")).get("read_back_to")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if value == "all":
+        return "all"
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", value or "")
+    if not m:
+        return None
+    try:
+        return datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+
+
+def save_insiders_coverage(coverage, path):
+    value = "all" if coverage == "all" else coverage.strftime("%Y-%m-%d")
+    def _write(tmp):
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"read_back_to": value}, f, indent=2, ensure_ascii=False)
+    _atomic_write(path, _write)
+
+
+# ---- SKU lookups on Brickset -------------------------------------------------------------------
+# Points History lines like "SKU: 6590870" have no set number or name. Brickset lists each set's
+# LEGO item numbers ("NA: 6590870 / EU: 6590869"), so: search for "<SKU> site:brickset.com", open
+# the Brickset set pages found, and take the set number and name from the one that lists that SKU.
+# Answers are kept in lego_sku_lookup.json (shared with the Mac apps), so each SKU is looked up once.
+
+def load_sku_cache(path):
+    """SKU -> {"item_number", "name", "url"}, or None when it was looked up and not found."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    version = data.get("__version")
+    version = version if isinstance(version, int) and not isinstance(version, bool) else 1
+    cache = {}
+    for sku, v in data.items():
+        if sku == "__version":
+            continue
+        if isinstance(v, dict) and isinstance(v.get("item_number"), str) and isinstance(v.get("name"), str):
+            url = v.get("url")
+            cache[sku] = {"item_number": v["item_number"], "name": v["name"], "url": url if isinstance(url, str) else ""}
+        elif version >= SKU_LOOKUP_VERSION:
+            cache[sku] = None  # not found by this version (older versions' "not found" are retried)
+    return cache
+
+
+def save_sku_cache(cache, path):
+    data = {"__version": SKU_LOOKUP_VERSION}
+    for sku in sorted(cache):
+        info = cache[sku]
+        data[sku] = None if info is None else {"item_number": info["item_number"], "name": info["name"], "url": info["url"]}
+    def _write(tmp):
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+    _atomic_write(path, _write)
+
+
+GOOGLE_HOME_URL = "https://www.google.com/?hl=en"
+
+
+def google_query(sku):
+    return f"{sku} site:brickset.com"
+
+
+def _url_with_query(base, params):
+    # quote_via=quote: spaces as %20, and ':' kept, like the Mac app's URLComponents.
+    return base + "?" + urllib.parse.urlencode(params, quote_via=urllib.parse.quote, safe=":/")
+
+
+def google_web_search_url(query):
+    """Google's "Web" results for `query` (udm=14): only the list of links, without the AI answer
+    that can take the place of the results."""
+    return _url_with_query("https://www.google.com/search", [("q", query), ("udm", "14"), ("hl", "en")])
+
+
+def duckduckgo_url(query):
+    return _url_with_query("https://html.duckduckgo.com/html/", [("q", query)])
+
+
+def _redirect_target(href):
+    """A search engine's redirect link -> where it goes: Google's "/url?q=..." (or "&url=...") and
+    DuckDuckGo's "/l/?uddg=..."."""
+    try:
+        parts = urllib.parse.urlsplit(href)
+        params = urllib.parse.parse_qs(parts.query, keep_blank_values=True)
+    except ValueError:
+        return href
+
+    def value(name):
+        v = params.get(name)
+        return v[0] if v and v[0] else None
+    if parts.path == "/url":
+        t = value("url") or value("q")
+        if t:
+            return t
+    return value("uddg") or href
+
+
+def brickset_set_links(hrefs):
+    """The Brickset set pages among a results page's links, in order, without repeats."""
+    out = []
+    for href in hrefs:
+        link = _redirect_target(href)
+        if link.startswith("//"):
+            link = "https:" + link
+        m = re.match(r"https?://(?:www\.)?brickset\.com(/sets/[0-9A-Za-z]+-\d+(?:/[^?#]*)?)", link)
+        if not m:
+            continue
+        clean = "https://brickset.com" + m.group(1)
+        if clean not in out:
+            out.append(clean)
+    return out
+
+
+def _result_sites(hrefs):
+    """The other sites a results page links to (not the search engine itself), for the log."""
+    out = []
+    for href in hrefs:
+        try:
+            host = (urllib.parse.urlsplit(_redirect_target(href)).hostname or "").lower()
+        except ValueError:
+            continue
+        if (not host or "google." in host or "gstatic." in host or host.endswith("youtube.com")
+                or "duckduckgo." in host):
+            continue
+        if host not in out:
+            out.append(host)
+    return out
+
+
+_NAMED_ENTITIES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'", "nbsp": " ",
+                   "trade": "™", "reg": "®"}
+
+
+def _decode_html_entities(s):
+    """"&amp;", "&#39;", "&#x2019;" and the like (the same short list as the Mac app)."""
+    def repl(m):
+        code = m.group(1)
+        try:
+            if code.startswith("#x"):
+                return chr(int(code[2:], 16))
+            if code.startswith("#"):
+                return chr(int(code[1:]))
+        except (ValueError, OverflowError):
+            return m.group(0)
+        return _NAMED_ENTITIES.get(code, m.group(0))
+    return re.sub(r"&(#x[0-9A-Fa-f]+|#\d+|[A-Za-z]+);", repl, s) if "&" in s else s
+
+
+def parse_brickset_set_page(page_html, sku, url):
+    """Reads a Brickset set page: {"item_number" (without Brickset's "-1"), "name", "url"}, but only
+    when the page mentions `sku` -- in its LEGO item numbers, or anywhere else on the page (some
+    pages, often gifts with purchase, have no LEGO item numbers field). Else None."""
+    def field(label):
+        m = re.search(r"<dt>\s*" + re.escape(label) + r"\s*</dt>\s*<dd[^>]*>([\s\S]*?)</dd>", page_html)
+        if not m:
+            return None
+        return " ".join(_decode_html_entities(re.sub(r"<[^>]+>", " ", m.group(1))).split())
+
+    def mentions(text):
+        return re.search(r"(?<!\d)" + re.escape(sku) + r"(?!\d)", text) is not None
+    page_text = re.sub(r"<[^>]+>", " ", page_html)
+    item_numbers = field("LEGO item numbers")
+    if not ((item_numbers is not None and mentions(item_numbers)) or mentions(page_text)):
+        return None
+    number, name = field("Number"), field("Name")
+    if not number or not name:
+        return None
+    m = re.fullmatch(r"(.+?)-\d+", number)
+    return {"item_number": m.group(1) if m else number, "name": name, "url": url}
+
+
+def describe_search_page(url, page_html, text, link_count):
+    """For the log, when a search page had no Brickset links: where the browser ended up, the
+    page's title, how many links it had and how its text starts (a consent or robot page shows up here)."""
+    place = url
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if parts.hostname:
+            place = parts.hostname + parts.path
+    except ValueError:
+        pass
+    m = re.search(r"<title[^>]*>([\s\S]*?)</title>", page_html)
+    title = _decode_html_entities(m.group(1)).strip() if m else ""
+    start = " ".join(text.split())
+    return f'page {place or "?"}, title "{title}", {link_count} link(s), text: "{start[:120]}"'
+
+
+def apply_sku_info(purchases, cache):
+    """Items with only a SKU (no set number or name) get the set number, name and Brickset page."""
+    for p in purchases:
+        for it in p.items:
+            info = cache.get(it.sku) if it.sku else None
+            if it.sku and it.item_number is None and it.name is None and info:
+                it.item_number, it.name = info["item_number"], info["name"]
+                it.brickset_url = info["url"] or None  # receipt answers have no page
+    return purchases
+
+
+def skus_to_look_up(purchases, cache, retry_not_found):
+    """The SKUs that still need a lookup: only-a-SKU lines, not asked before (or, with
+    retry_not_found, asked before without an answer). In order of first appearance."""
+    out = []
+    for it in (it for p in purchases for it in p.items):
+        sku = it.sku
+        if not sku or it.item_number is not None or it.name is not None or sku in out:
+            continue
+        if sku in cache and (cache[sku] is not None or not retry_not_found):
+            continue
+        out.append(sku)
+    return out
+
+
+# ---- the browser side ----
+
+_JS_PRELUDE = r"""
+var __vis = function(el) {
+  if (!el || !el.getClientRects().length) return false;
+  var s = getComputedStyle(el);
+  return s.visibility !== 'hidden' && s.display !== 'none';
+};
+var __name = function(el) {
+  return (el.getAttribute('aria-label') || el.innerText || el.textContent || el.value || '').replace(/\s+/g, ' ').trim();
+};
+var __all = function(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)).filter(__vis); };
+"""
+
+
+def _js(page, body, arg=None):
+    """Run a function body (with the helpers above) in the page; returns its result."""
+    try:
+        return page.evaluate("(arg) => {" + _JS_PRELUDE + body + "}", arg)
+    except Exception:
+        return None
+
+
+def _page_main_text(page):
+    return _js(page, "var m = document.querySelector('main') || document.body; return m ? m.innerText : '';") or ""
+
+
+def _click_page_number(page, n):
+    """Click the button for page `n` at the bottom of the list (or a "next page" button)."""
+    return bool(_js(page, r"""
+var want = String(arg);
+var isPage = function(el) {
+  var text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+  var label = (el.getAttribute('aria-label') || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  return text === want || label === want || label === 'page ' + want || label === 'go to page ' + want;
+};
+var exact = function(sel) { return __all(sel).filter(isPage); };
+var hits = exact('a, button, [role="button"], [role="link"]');
+if (!hits.length) hits = exact('li, span');
+var el = hits[hits.length - 1];
+if (!el) {
+  el = __all('a, button, [role="button"]').filter(function(e){
+    var l = ((e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('title') || '')).toLowerCase();
+    return l.indexOf('next') >= 0;
+  }).pop();
+}
+if (!el) return false;
+el.scrollIntoView({block: 'center'});
+el.click();
+return true;
+""", n))
+
+
+def _click_label(page, label):
+    """Click the first visible tab, button or link whose text is `label` (case doesn't matter)."""
+    return bool(_js(page, r"""
+var want = String(arg).toLowerCase();
+var el = __all('[role="tab"], button, [role="button"], a').find(function(e){ return __name(e).toLowerCase() === want; });
+if (!el) return false;
+el.click();
+return true;
+""", label))
+
+
+def _link_hrefs(page):
+    return _js(page, "return Array.prototype.slice.call(document.querySelectorAll('a[href]')).map(function(a){ return a.href; });") or []
+
+
+def _page_html(page):
+    try:
+        return page.content()
+    except Exception:
+        return ""
+
+
+def _submit_search(page, query):
+    """Types `query` into Google's search box and submits it; waits for the results page."""
+    before = page.url
+    submitted = _js(page, r"""
+var box = document.querySelector('textarea[name="q"], input[name="q"]');
+if (!box || !box.form) return false;
+box.focus();
+box.value = String(arg);
+box.dispatchEvent(new Event('input', {bubbles: true}));
+if (box.form.requestSubmit) box.form.requestSubmit(); else box.form.submit();
+return true;
+""", query)
+    if not submitted:
+        return False
+    for _ in range(40):  # up to 10 s for the results page to replace this one
+        page.wait_for_timeout(250)
+        if page.url != before and "/search" in page.url:
+            break
+    try:
+        page.wait_for_load_state("domcontentloaded", timeout=10000)
+    except Exception:
+        pass
+    return "/search" in page.url
+
+
+def _goto(page, url, timeout=30000):
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+        return True
+    except Exception:
+        return False
+
+
+def _wait_for_line(page, pattern, timeout):
+    deadline = time.time() + timeout
+    rx = re.compile(pattern)
+    while True:
+        if any(rx.search(line.strip()) for line in _page_main_text(page).split("\n")):
+            return True
+        if time.time() > deadline:
+            return False
+        page.wait_for_timeout(250)
+
+
+def _duckduckgo_links(page, query):
+    """DuckDuckGo's plain results page: (Brickset set links, note, robot_check)."""
+    _goto(page, duckduckgo_url(query))
+    for _ in range(12):
+        text = _page_main_text(page)
+        if "bots use DuckDuckGo too" in text:
+            return [], "asked for its robot check", True
+        links = brickset_set_links(_link_hrefs(page))
+        if links:
+            return links, "", False
+        if "No results" in text or "No  results" in text:
+            return [], "no results", False
+        page.wait_for_timeout(500)
+    return [], "no Brickset set pages", False
+
+
+def _google_links(page, query, web_tab):
+    """Google's results: on its "Web" tab (web_tab, plain links only), or typed into its search box
+    like a person (the search address is only a fallback). (Brickset set links, note, robot_check)."""
+    if web_tab:
+        _goto(page, google_web_search_url(query))
+    elif not page.url.startswith("https://www.google."):
+        _goto(page, GOOGLE_HOME_URL)
+    if not web_tab and not _submit_search(page, query):
+        _goto(page, _url_with_query("https://www.google.com/search", [("q", query), ("hl", "en")]))
+    sites, text, link_count = [], "", 0
+    for _ in range(20):
+        text = _page_main_text(page)
+        if "/sorry/" in page.url or "unusual traffic" in text.lower():
+            return [], "asked for its robot check", True
+        hrefs = _link_hrefs(page)
+        link_count = len(hrefs)
+        links = brickset_set_links(hrefs)
+        if links:
+            return links, "", False
+        sites = _result_sites(hrefs)
+        if "did not match any documents" in text:
+            break
+        page.wait_for_timeout(500)
+    return [], ("no Brickset set pages (results from: " + ", ".join(sites[:4]) + "; "
+                + describe_search_page(page.url, _page_html(page), text, link_count) + ")"), False
+
+
+def look_up_skus(page, purchases, cache_path, retry_not_found, delay=2.0, use_file=True, fetch_html=None):
+    """For each SKU-only line not looked up before, search for "<SKU> site:brickset.com", open the
+    Brickset set pages found (up to 8 per search) and keep the one that mentions the SKU. Searches,
+    in order: DuckDuckGo with the SKU in quotes, DuckDuckGo without, Google's Web tab, then typed
+    into Google with "-ai". Saves the answers after each SKU. With use_file off, the answers
+    already in the file aren't used (every SKU is looked up), but what's found is added to it.
+    fetch_html(url): gets a Brickset page's HTML (tests); by default it's opened in the browser."""
+    file_cache = load_sku_cache(cache_path)
+    cache = dict(file_cache) if use_file else {}
+    if not use_file:
+        print(f"\nNot using {SKU_LOOKUP_NAME} (--ignore-sku-file): every SKU is looked up.")
+    skus = skus_to_look_up(purchases, cache, retry_not_found)
+    if not skus:
+        return apply_sku_info(purchases, cache)
+    print(f"\nLooking up {len(skus)} SKU(s) on Brickset (through DuckDuckGo, then Google)...", flush=True)
+    for n, sku in enumerate(skus):
+        if _interrupt.count > 0:
+            print("Stopped -- the other SKUs will be looked up next time.")
+            break
+        info, source, notes, checked, blocked_by = None, "", [], set(), set()
+        searches = [("DuckDuckGo", f'"{sku}" site:brickset.com'), ("DuckDuckGo", google_query(sku)),
+                    ("Google Web", google_query(sku)), ("Google", google_query(sku) + " -ai")]
+        for engine, query in searches:
+            if info:
+                break
+            google = engine.startswith("Google")
+            if google and "Google" in blocked_by:
+                continue  # its robot check would only come back
+            if engine == "Google Web":
+                links, note, robot = _google_links(page, query, web_tab=True)
+            elif engine == "Google":
+                links, note, robot = _google_links(page, query, web_tab=False)
+            else:
+                links, note, robot = _duckduckgo_links(page, query)
+            if robot:
+                blocked_by.add("Google" if google else "DuckDuckGo")
+            fresh = [link for link in links if link not in checked][:8]
+            if not fresh:
+                notes.append(f"{engine} ({query}): {note if not links else 'only pages checked already'}")
+                continue
+            rejected = 0
+            for link in fresh:
+                checked.add(link)
+                if fetch_html:
+                    try:
+                        html_text = fetch_html(link)
+                    except Exception:
+                        html_text = ""
+                else:
+                    html_text = _page_html(page) if _goto(page, link) else ""
+                hit = parse_brickset_set_page(html_text, sku, link)
+                if hit:
+                    info, source = hit, engine
+                    break
+                rejected += 1
+            if not info:
+                notes.append(f"{engine} ({query}): {rejected} Brickset page(s), none mention it")
+        cache[sku] = info
+        if info is not None or file_cache.get(sku) is None:
+            file_cache[sku] = info  # never drop a set the file has
+        save_sku_cache(file_cache, cache_path)
+        result = (f"{info['item_number']} {info['name']} (found through {source})" if info
+                  else "not found -- " + "; ".join(notes))
+        print(f"  [{n + 1}/{len(skus)}] SKU {sku}: {result}", flush=True)
+        if len(blocked_by) >= 2 and not info:
+            print(f"DuckDuckGo and Google both asked for their robot check. Stopped looking up SKUs; the other "
+                  f"{len(skus) - n - 1} will be looked up next time.")
+            break
+        if n + 1 < len(skus):
+            page.wait_for_timeout(int(delay * 1000))
+    return apply_sku_info(purchases, cache)
+
+
+def run_insiders(page, json_path, csv_path, html_path=None, since_date=None, max_purchases=None, fresh=False,
+                 delay=1.0, page_wait=15.0, look_up=True, use_sku_file=True, lookup_delay=2.0, fetch_html=None):
+    """Reads the Points History pages, newest first, saving after every page. `page` is a signed-in
+    Playwright page (or anything with the same methods). Returns every purchase saved."""
+    json_path = Path(json_path)
+    previous = [] if fresh else load_insiders_purchases(json_path)
+    saved = {p.purchase_id for p in previous}
+    # Pages of only saved purchases end the run only when earlier runs read at least as far back
+    # as this one wants (e.g. not after a run that stopped at a later since date).
+    progress_path = json_path.parent / INSIDERS_PROGRESS_NAME
+    earlier = None if fresh else load_insiders_coverage(progress_path)
+    can_stop_at_saved = _coverage_covers(earlier, since_date) if earlier is not None else False
+    reached_end = None
+    if previous:
+        print(f"{len(previous)} purchase(s) saved by an earlier run.")
+
+    if not _wait_for_line(page, r"^Purchase Date", 20):
+        print('  (the purchases list isn\'t showing -- clicking "Purchases Made")')
+        _click_label(page, "Purchases Made")
+        if not _wait_for_line(page, r"^Purchase Date", 20):
+            raise SystemExit("The Points History page didn't show a list of purchases. Check that you're "
+                             "signed in and that it opens in the browser window.")
+
+    found, ids, page_number = [], set(), 1
+
+    def save():
+        write_insiders_outputs(merge_insiders_purchases(found, previous), json_path, csv_path, html_path)
+
+    while True:
+        on_page = parse_insiders_purchases(_page_main_text(page))
+        reached_since = reached_max = False
+        for p in on_page:
+            if p.purchase_id in ids:
+                continue
+            d = p.simple_date
+            if since_date is not None and d is not None and d < since_date:
+                reached_since = True
+                continue
+            if max_purchases is not None and len(found) >= max_purchases:
+                reached_max = True
+                break
+            ids.add(p.purchase_id)
+            found.append(p)
+            print(f"  [{len(found)}] {p.date}  {p.order_number or p.purchase_id}  {p.channel}  {p.points:,} points", flush=True)
+        print(f"Page {page_number}: {len(on_page)} purchase(s).", flush=True)
+        save()
+
+        if _interrupt.count > 0:
+            print("Stopped.")
+            break
+        if not on_page:
+            print("(no purchases on this page -- done)")
+            break
+        if reached_since:
+            if since_date is not None:
+                reached_end = since_date
+            print("(reached purchases before the since date -- done)")
+            break
+        if reached_max or (max_purchases is not None and len(found) >= max_purchases):
+            print("(reached the maximum number of purchases -- done)")
+            break
+        if can_stop_at_saved and saved and all(p.purchase_id in saved for p in on_page):
+            print("(this page only has purchases saved by an earlier run -- done; use --fresh to read every page)")
+            break
+
+        first_id = on_page[0].purchase_id if on_page else None
+        if not _click_page_number(page, page_number + 1):
+            reached_end = "all"
+            print("(that was the last page)")
+            break
+        changed, waited = False, 0.0
+        while waited < page_wait:
+            page.wait_for_timeout(500)
+            waited += 0.5
+            first = parse_insiders_purchases(_page_main_text(page))
+            if first and first[0].purchase_id != first_id:
+                changed = True
+                break
+        if not changed:
+            print(f"(page {page_number + 1} didn't load within {int(page_wait)}s -- stopping here)")
+            break
+        page_number += 1
+        page.wait_for_timeout(int(delay * 1000))
+
+    if reached_end is not None:
+        try:
+            save_insiders_coverage(_coverage_union(reached_end, earlier), progress_path)
+        except OSError:
+            pass
+    purchases = merge_insiders_purchases(found, previous)
+    cache_path = json_path.parent / SKU_LOOKUP_NAME
+    if look_up and _interrupt.count == 0:
+        purchases = look_up_skus(page, purchases, cache_path, retry_not_found=fresh, delay=lookup_delay,
+                                 use_file=use_sku_file, fetch_html=fetch_html)
+    elif use_sku_file:
+        purchases = apply_sku_info(purchases, load_sku_cache(cache_path))  # no searching: only what the file knows
+    write_insiders_outputs(purchases, json_path, csv_path, html_path)
+    print(f"\nSaved {len(purchases)} purchase(s) ({len(found)} read this time), "
+          f"{sum(p.points for p in purchases):,} points in all.")
+    return purchases
+
+
+def scrape_insiders(json_path, csv_path, html_path=None, since_date=None, max_purchases=None, fresh=False,
+                    headless=False, delay=1.0, cookie_source=None, look_up=True, use_sku_file=True):
+    """--insiders: opens the browser (the same saved login as the orders), signs in if needed, and
+    reads the Points History."""
+    _install_interrupt_handler()
+    _interrupt.count = 0
+    with sync_playwright() as p:
+        _install_interrupt_handler()
+        browser = None
+        if cookie_source:
+            print(f"Reading lego.com cookies from {cookie_source} ...")
+            cookies = load_chrome_cookies_for_domain(cookie_source, "lego.com")
+            if not cookies:
+                raise SystemExit("No lego.com cookies found in that profile (see --cookie-source in the README).")
+            browser = p.chromium.launch(headless=headless)
+            context = browser.new_context(viewport={"width": 1200, "height": 900})
+            context.add_cookies(cookies)
+        else:
+            PROFILE_DIR.mkdir(exist_ok=True)
+            context = p.chromium.launch_persistent_context(str(PROFILE_DIR), headless=headless,
+                                                           viewport={"width": 1200, "height": 900})
+        page = context.new_page()
+        purchases = []
+        try:
+            print("\nOpening LEGO Insiders Points History...")
+            _goto(page, INSIDERS_PURCHASES_URL)
+            dismiss_interstitials(page)
+            if _signed_out(page):
+                if cookie_source:
+                    raise SystemExit("Imported the cookies but LEGO.com still shows signed out.")
+                print(
+                    "You don't look signed in yet.\n"
+                    "  1) In the browser window that just opened, log in to your LEGO account.\n"
+                    "  2) Once you're signed in, come back here.\n"
+                )
+                input("Press Enter once you're signed in... ")
+                _goto(page, INSIDERS_PURCHASES_URL)
+                dismiss_interstitials(page)
+            purchases = run_insiders(page, json_path, csv_path, html_path, since_date=since_date,
+                                     max_purchases=max_purchases, fresh=fresh, delay=delay,
+                                     look_up=look_up, use_sku_file=use_sku_file)
+        except KeyboardInterrupt:
+            print("\nInterrupted -- what was read so far is saved.")
+        finally:
+            try:
+                context.close()
+            except Exception:
+                pass
+            if browser:
+                try:
+                    browser.close()
+                except Exception:
+                    pass
+    return purchases
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Scrape your LEGO.com order history with item-level detail."
@@ -2433,6 +3385,23 @@ def main():
         help="Don't write the HTML report.",
     )
     parser.add_argument(
+        "--insiders", action="store_true",
+        help="Read your LEGO Insiders Points History (every purchase that earned points, online and "
+        "in LEGO Stores, with the points per item) instead of the order history. Saves "
+        f"{INSIDERS_JSON_NAME}, .csv and .html (unless --output/--csv/--html name other files). "
+        f"--since-date defaults to {INSIDERS_DEFAULT_SINCE_DATE} here, and --max-orders counts purchases.",
+    )
+    parser.add_argument(
+        "--no-sku-lookup", action="store_true",
+        help="With --insiders: don't search Brickset for the set number and name of lines that only "
+        f"have a SKU. Answers already in {SKU_LOOKUP_NAME} are still used.",
+    )
+    parser.add_argument(
+        "--ignore-sku-file", action="store_true",
+        help=f"With --insiders: don't use the answers already in {SKU_LOOKUP_NAME}; look every SKU up "
+        "again. New answers are still added to the file.",
+    )
+    parser.add_argument(
         "--no-tracking", action="store_true",
         help="Leave tracking numbers out of the output files (JSON, CSV and "
         "HTML). The tracking_number field/column is still there, just empty, "
@@ -2441,6 +3410,16 @@ def main():
         "again without --no-tracking and with --fresh.",
     )
     args = parser.parse_args()
+    given = lambda flag: any(a == flag or a.startswith(flag + "=") for a in sys.argv[1:])
+    if args.insiders:
+        if not given("--since-date"):
+            args.since_date = _parse_cli_date(INSIDERS_DEFAULT_SINCE_DATE)
+        if not given("--output"):
+            args.output = INSIDERS_JSON_NAME
+        if not given("--csv"):
+            args.csv = INSIDERS_CSV_NAME
+        if not given("--html"):
+            args.html = INSIDERS_HTML_NAME
 
     # Output files go in --output-dir, else the data folder (relative paths are resolved there).
     out_base = choose_output_dir(args.output_dir)
@@ -2457,6 +3436,20 @@ def main():
     print(f"Output folder: {Path(args.output).parent}")
     if log_path:
         print(f"Log file: {log_path}")
+    if args.insiders:
+        print("LEGO Insiders points")
+        print(f"Since date: {args.since_date.strftime('%m/%d/%Y')} (use --since-date all for every purchase)"
+              if args.since_date else "Since date: none (every purchase)")
+        scrape_insiders(
+            args.output, args.csv, None if args.no_html else args.html,
+            since_date=args.since_date, max_purchases=args.max_orders, fresh=args.fresh,
+            headless=args.headless, delay=args.delay, cookie_source=args.cookie_source,
+            look_up=not args.no_sku_lookup, use_sku_file=not args.ignore_sku_file,
+        )
+        if args.html and not args.no_html:
+            print(f"Wrote {args.html}")
+        return
+
     if args.since_date is None:
         print("Since date: none (fetching all orders)")
     else:

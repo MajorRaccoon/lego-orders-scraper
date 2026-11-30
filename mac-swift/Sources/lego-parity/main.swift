@@ -7,6 +7,11 @@
 //   lego-parity render IN.json OUT.json OUT.csv OUT.html [--no-tracking]
 //                                           -> load IN.json and write all three outputs
 //   lego-parity dates < lines.txt           -> one parse result per line (order dates)
+//   lego-parity insiders < page.txt         -> JSON list of purchases (parse_insiders_purchases)
+//   lego-parity insiders-render IN.json OUT.json OUT.csv OUT.html
+//                                           -> load IN.json and write the three Insiders files
+//   lego-parity brickset SKU URL < page.html -> JSON object, or null (parse_brickset_set_page)
+//   lego-parity sku-cache IN.json OUT.json  -> load and save lego_sku_lookup.json
 import Foundation
 import LegoCore
 
@@ -42,6 +47,22 @@ case "dates":
     for line in readStdin().components(separatedBy: "\n") where !line.isEmpty {
         out((parseOrderDate(line)?.description ?? "None") + "\n")
     }
+case "insiders":
+    out(insidersJSON(parseInsidersPurchases(readStdin())))
+case "insiders-render":
+    guard args.count == 6 else { exit(2) }
+    try writeInsidersOutputs(loadInsidersPurchases(URL(fileURLWithPath: args[2])), json: URL(fileURLWithPath: args[3]),
+                             csv: URL(fileURLWithPath: args[4]), html: URL(fileURLWithPath: args[5]))
+case "brickset":
+    guard args.count == 4 else { exit(2) }
+    if let info = parseBricksetSetPage(readStdin(), sku: args[2], url: args[3]) {
+        out(JSONWriter.write(.object([("item_number", .string(info.itemNumber)), ("name", .string(info.name)), ("url", .string(info.url))])))
+    } else {
+        out("null")
+    }
+case "sku-cache":
+    guard args.count == 4 else { exit(2) }
+    try saveSKUCache(loadSKUCache(URL(fileURLWithPath: args[2])), to: URL(fileURLWithPath: args[3]))
 case "version":
     out(legoSwiftVersion + "\n")
 default:

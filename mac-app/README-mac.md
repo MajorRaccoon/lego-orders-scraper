@@ -5,7 +5,7 @@ version, live progress, and the same scraper underneath.
 
 > This is the **older, Python-based** Mac app. It isn't in the releases any more: the native
 > Swift app in [`mac-swift/`](../mac-swift/README-swift.md) replaced it (no Python, no Chromium
-> download, and it adds LEGO Insiders points). This folder is kept because its launcher
+> download). This folder is kept because its launcher
 > (`lego_orders_app.py`) is also the Windows app's, and `make_icon.py` draws all the app icons.
 
 ## Build it (once, on your Mac)
