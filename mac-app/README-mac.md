@@ -3,6 +3,11 @@
 A double-clickable Mac app: a native window with the same options screen as the web
 version, live progress, and the same scraper underneath.
 
+> This is the **older, Python-based** Mac app. It isn't in the releases any more: the native
+> Swift app in [`mac-swift/`](../mac-swift/README-swift.md) replaced it (no Python, no Chromium
+> download, and it adds LEGO Insiders points). This folder is kept because its launcher
+> (`lego_orders_app.py`) is also the Windows app's, and `make_icon.py` draws all the app icons.
+
 ## Build it (once, on your Mac)
 
 Needs Python 3.10+ (`brew install python`) and Xcode command-line tools (`xcode-select --install`).
@@ -21,6 +26,8 @@ if you need both.
 3. First time only: a Chromium window opens — log in to LEGO.com there, then click
    **"I've logged in, continue"** in the app. The login is saved for next time.
 4. Results (JSON / CSV / HTML) appear as download links, or click **Open data folder**.
+
+Tick **Clear log file** to empty the log each time you click **Start**.
 
 Everything lives in `~/Library/Application Support/LEGO Order Scraper/`
 (orders, saved login, downloaded browser). Delete that folder to reset. Log:

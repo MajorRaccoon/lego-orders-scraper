@@ -2,7 +2,7 @@
 
 The LEGO.com order scraper as an iPhone/iPad app. It uses the same scraping, parsing and report code as the Mac app (the `LegoCore` and `LegoWebKit` libraries in [`../mac-swift`](../mac-swift)).
 
-- **Scrape tab:** tap **Start**. LEGO.com opens in the app, and you log in there the first time. Options (since date, max orders, tracking numbers, timings) are behind the gear button.
+- **Scrape tab:** tap **Start**. LEGO.com opens in the app, and you log in there the first time. Options (since date, max orders, refetch everything, tracking numbers, timings, SKU lookups, **Clear log file**) are behind the gear button.
 - **Report tab:** the same HTML report as on the Mac, with a share button for the report, CSV and JSON.
 - **Fetch: Orders / Insiders points:** the switch above Start chooses between your order history and your LEGO Insiders Points History purchases, including LEGO Store purchases. Insiders runs save `lego_insiders_purchases.*` files. See [the Mac README](../mac-swift/README-swift.md#lego-insiders-points).
 - **Files:** saved in the **Files** app under **On My iPhone** (or **iPad**) **→ LEGO Orders**.
@@ -57,7 +57,7 @@ ios/
     OrdersModel.swift    options, the running scrape, log, files (port of the Mac AppModel)
     ScrapeView.swift     Start/Stop, the LEGO.com browser, progress log, Options sheet
     ReportView.swift     the HTML report, share button
-  Assets.xcassets        app icon (the Mac icon, flattened: App Store icons can't be transparent)
+  Assets.xcassets        app icon (the Mac LEGO.com app's red 3x2 brick, flattened: App Store icons can't be transparent)
 ```
 
 The **iOS app** GitHub workflow builds it for the iOS Simulator on every change to `ios/` or the shared code, and uploads to TestFlight when asked.

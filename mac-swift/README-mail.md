@@ -6,7 +6,7 @@ A native Mac app (Swift/SwiftUI) that finds your LEGO Shop emails in **Apple Mai
 - **Read-only.** It never changes, moves or marks your emails.
 - **Works offline,** and with Mail closed.
 
-It lives in the same Swift package as the LEGO.com app ([README-swift.md](README-swift.md)) and shares its code for the order records and the JSON, CSV and HTML files.
+It lives in the same Swift package as the LEGO.com app ([README-swift.md](README-swift.md)) and shares its code for the order records and the JSON, CSV and HTML files. Its icon is a blue 2×2 brick; the LEGO.com app's is a red 3×2 brick.
 
 ## Get it
 
@@ -56,6 +56,7 @@ Don't want to grant that? Export the emails instead: in Mail, select your LEGO e
 | **Save receipt SKUs for Insiders points** | Off by default. When on, each PDF receipt's **Article** number (the "SKU" on the LEGO Insiders Points History) is saved with its set number and name in `lego_sku_lookup.json` in the **Save files to** folder. The LEGO.com app's **Insiders points** mode then uses those instead of searching the web. Answers already there aren't replaced. Same as `lego-mail --save-receipt-skus`. |
 | **Start fresh** | Normally, orders found by an earlier run are kept even if their emails have since been deleted. This forgets them. |
 | **Receipt PDFs (optional)** | A folder of receipt PDFs saved from Mail (**File → Save Attachments…**), for receipts Mail hasn't downloaded. |
+| **Clear log file** | Off by default. When on, the log file is emptied when you click **Start**, so it holds only that run. |
 | **Save matched emails for troubleshooting** | Saves every LEGO order email as a text file, with what the app read from it. Each run makes a new folder, `matched-emails-1`, `matched-emails-2`, …, in the **Save files to** folder, or in another folder you choose with **Browse…** under the checkbox. See below. |
 
 Each run reads all the mail again, so there's nothing to resume. A mailbox with tens of thousands of emails takes a few seconds to a minute, because the app looks at each email's sender and subject first and reads only the LEGO ones in full.
@@ -66,7 +67,7 @@ Each run reads all the mail again, so there's nothing to resume. A mailbox with 
 |---|---|
 | `lego_mail_orders.json` | One object per order, with an `items` list. Same format as `lego_orders.json`. |
 | `lego_mail_orders.csv` | One row per item. Same columns as `lego_orders.csv`. |
-| `lego_mail_orders.html` | Report with every order and monthly spending charts. |
+| `lego_mail_orders.html` | The same report as the LEGO.com app's: every order and its items (price of one and line total), a monthly spending table and per-year charts. |
 | `~/Library/Logs/LEGO Mail Orders.log` | A record of every run. |
 
 These names differ from the LEGO.com scraper's (`lego_orders.*`), so the two apps never overwrite each other, even in the same folder.
