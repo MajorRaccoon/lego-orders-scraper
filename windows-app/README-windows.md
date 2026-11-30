@@ -35,7 +35,9 @@ To save the files somewhere else, use **Save files to → Browse…** at the top
 
 Other options on the page: **Leave out tracking numbers**, **Fresh** (refetch everything), **Headless** (no browser window, once you're logged in), and **Clear log file** (empties the log when you click **Start**, so it holds only that run; the page remembers it).
 
-LEGO Insiders points and the Apple Mail reader are only in the Mac apps.
+**What to fetch: LEGO Insiders points** reads your LEGO Insiders Points History instead of your orders: every purchase that earned points, online and in LEGO Stores, with the points each item earned. It saves `lego_insiders_purchases.json`, `.csv` and `.html`, and finds the set number and name of SKU-only lines on Brickset (**Look up SKUs on Brickset**, kept in `lego_sku_lookup.json`; **Use LEGO SKU lookup file** uses the answers already there). Details: [LEGO Insiders points](../README.md#lego-insiders-points).
+
+The Apple Mail reader is Mac-only.
 
 **To quit:** click **Quit app** on the page, or close the console window. Progress is saved after every order, so quitting mid-run loses nothing already fetched.
 

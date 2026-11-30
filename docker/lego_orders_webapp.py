@@ -69,7 +69,7 @@ from flask import Flask, Response, jsonify, request, send_file
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lego_folder_picker  # noqa: E402  (stdlib-only folder dialog, shared with the scraper)
 
-__version__ = "13"  # this webapp's own version, independent of lego_orders_scraper.py's
+__version__ = "14"  # this webapp's own version, independent of lego_orders_scraper.py's
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 SCRAPER_PATH = SCRIPT_DIR / "lego_orders_scraper.py"
@@ -221,6 +221,14 @@ def build_argv(config):
     _opt_str("cookie_source", "--cookie-source")
     _flag("fresh", "--fresh")
     _flag("no_tracking", "--no-tracking")
+    if config.get("mode") == "insiders":
+        # LEGO Insiders Points History instead of the order history. SKU lookups and the lookup
+        # file are on unless the page turned them off.
+        argv.append("--insiders")
+        if config.get("sku_lookup") is False:
+            argv.append("--no-sku-lookup")
+        if config.get("use_sku_file") is False:
+            argv.append("--ignore-sku-file")
 
     # Key absent -> flag omitted (scraper uses its own default). Key present
     # but blank -> the user cleared the box on purpose: fetch everything.
@@ -732,6 +740,16 @@ INDEX_HTML = r"""<!doctype html>
       </div>
       <div class="hint">The JSON, CSV and HTML files below are saved in this folder. Saved progress lives with the files, so a new folder starts fresh.</div>
     </div>
+    <div class="field">
+      <label>What to fetch</label>
+      <div class="check" style="margin-top:0">
+        <input type="radio" name="mode" id="mode_orders" value="orders" checked>
+        <label for="mode_orders">Orders</label>
+        <input type="radio" name="mode" id="mode_insiders" value="insiders" style="margin-left:16px">
+        <label for="mode_insiders">LEGO Insiders points</label>
+      </div>
+      <div class="hint" id="modeHint">Your LEGO.com order history, with prices.</div>
+    </div>
     <div class="grid">
       <div class="field">
         <label for="max_orders">Max orders</label>
@@ -784,6 +802,14 @@ INDEX_HTML = r"""<!doctype html>
     <div class="check">
       <input type="checkbox" id="no_tracking">
       <label for="no_tracking">Leave out tracking numbers (JSON, CSV and HTML)</label>
+    </div>
+    <div class="check insiders-only" style="display:none">
+      <input type="checkbox" id="sku_lookup" checked>
+      <label for="sku_lookup">Look up SKUs on Brickset (via DuckDuckGo and Google)</label>
+    </div>
+    <div class="check insiders-only" style="display:none">
+      <input type="checkbox" id="use_sku_file" checked>
+      <label for="use_sku_file">Use LEGO SKU lookup file (if available)</label>
     </div>
     <div class="check" id="clearLogRow" style="display:none">
       <input type="checkbox" id="clear_log">
@@ -919,8 +945,38 @@ function collectConfig() {
     fresh: $("fresh").checked,
     no_tracking: $("no_tracking").checked,
     clear_log: $("clear_log").checked,
+    mode: $("mode_insiders").checked ? "insiders" : "orders",
+    sku_lookup: $("sku_lookup").checked,
+    use_sku_file: $("use_sku_file").checked,
   };
 }
+
+// "What to fetch": Orders or LEGO Insiders points. Each has its own file names and since date;
+// a box still holding the other mode's default switches with it.
+const MODE_DEFAULTS = {
+  orders: {output: "lego_orders.json", csv: "lego_orders.csv", html: "lego_orders.html", since_date: "02/01/2024"},
+  insiders: {output: "lego_insiders_purchases.json", csv: "lego_insiders_purchases.csv",
+             html: "lego_insiders_purchases.html", since_date: "01/01/2010"},
+};
+const MODE_HINTS = {
+  orders: "Your LEGO.com order history, with prices.",
+  insiders: "Your LEGO Insiders Points History: every purchase that earned points (online and in LEGO Stores) " +
+            "and the points per item. No prices. Max orders counts purchases.",
+};
+function applyMode(mode) {
+  const other = mode === "insiders" ? "orders" : "insiders";
+  for (const key of ["output", "csv", "html", "since_date"]) {
+    if ($(key).value === MODE_DEFAULTS[other][key]) $(key).value = MODE_DEFAULTS[mode][key];
+  }
+  document.querySelectorAll(".insiders-only").forEach((el) => { el.style.display = mode === "insiders" ? "flex" : "none"; });
+  $("modeHint").textContent = MODE_HINTS[mode];
+  try { localStorage.setItem("mode", mode); } catch (e) {}
+}
+$("mode_orders").onchange = () => applyMode("orders");
+$("mode_insiders").onchange = () => applyMode("insiders");
+try {
+  if (localStorage.getItem("mode") === "insiders") { $("mode_insiders").checked = true; applyMode("insiders"); }
+} catch (e) {}
 
 function connectStream() {
   if (evtSource) evtSource.close();

@@ -143,4 +143,52 @@ print("No-tracking option: JSON/CSV/HTML identical between Swift and Python: OK"
 swift("render", str(tmp / "py.json"), str(tmp / "sw2.json"), str(tmp / "sw2.csv"), str(tmp / "sw2.html"))
 assert (tmp / "sw2.json").read_bytes() == (tmp / "py.json").read_bytes()
 print("Python-written lego_orders.json round-trips through Swift unchanged: OK")
+# ---- LEGO Insiders points: the same purchases, files, Brickset answers and lookup file ----
+from lego_orders_scraper import (parse_insiders_purchases, load_insiders_purchases, write_insiders_outputs,
+                                 parse_brickset_set_page, load_sku_cache, save_sku_cache)
+INSIDERS_PAGES = [
+    "Purchase Date\tPurchase\tPoints Earned\n11/27/2026\tWEB_T100000101\t\nInvoice: WEB_5550000101\n+1,142\nSKU: 6000001\n+182\n"
+    "Item 75444 AT-RT\u2122   Attack\n+234\nItem SPECIAL BOX, NO. 43 SKU: 6000002\n+0\nItem  SKU: 6000003\n\u22125\n"
+    "Invoice: WEB_5550000102\n+65\nSKU: 6000004\n-65\n1/5/2025\tLBR_20250105_0001_1_LEGO0000000001\n"
+    "SKU: 6000005\n+70\nItem Caf\u00e9 \"Quoted\" <b>\n+1\nInvoice: X\n+,\n2/30/2026\tWEB_T100000102\nItem 123\n+9\n"
+    "Communication Language Preference:\n11/1/2026\tWEB_T999999999\n",
+    "1\n2\n3\n", "", "Invoice: before any purchase\n+5\n",
+]
+for text in INSIDERS_PAGES:
+    assert swift("insiders", stdin=text) == py_json([p.to_dict() for p in parse_insiders_purchases(text)]), text
+print(f"Insiders Points History parsing: Swift == Python on {len(INSIDERS_PAGES)} pages: OK")
+
+ins = tmp / "ins_in.json"
+ins.write_text(py_json([p.to_dict() for p in parse_insiders_purchases(INSIDERS_PAGES[0])]), encoding="utf-8")
+py_ins = load_insiders_purchases(ins)
+py_ins[0].invoices[0].items[0].brickset_url = "https://brickset.com/sets/1-1/A&B"
+ins.write_text(py_json([p.to_dict() for p in py_ins]), encoding="utf-8")
+write_insiders_outputs(load_insiders_purchases(ins), tmp / "ipy.json", tmp / "ipy.csv", tmp / "ipy.html")
+swift("insiders-render", str(ins), str(tmp / "isw.json"), str(tmp / "isw.csv"), str(tmp / "isw.html"))
+assert (tmp / "isw.json").read_bytes() == (tmp / "ipy.json").read_bytes(), "Insiders JSON differs"
+assert (tmp / "isw.csv").read_bytes() == (tmp / "ipy.csv").read_bytes(), "Insiders CSV differs"
+assert no_stamp(tmp / "isw.html") == no_stamp(tmp / "ipy.html"), "Insiders HTML differs"
+print("Insiders JSON / CSV / HTML: identical between Swift and Python: OK")
+
+BRICKSET = [
+    ("<dl><dt>Number</dt>\n<dd>40914-1</dd><dt>Name</dt><dd> Retro  <i>Jukebox</i> &amp; &#39;co&#x2019; &rsquo;</dd>"
+     "<dt>LEGO item numbers</dt><dd>NA: 6590870<br/>EU: 6590869</dd></dl>", ["6590870", "6590869", "659087", "1"]),
+    ("<dl><dt>Number</dt><dd>40775</dd><dt>Name</dt><dd>Mini</dd><dt>Notes</dt><dd>item 6000020.</dd></dl>", ["6000020", "600002"]),
+    ("<dl><dt>Name</dt><dd>No number</dd></dl> 6000030", ["6000030"]),
+]
+for page_html, skus in BRICKSET:
+    for sku in skus:
+        py = parse_brickset_set_page(page_html, sku, "https://brickset.com/sets/x-1")
+        assert swift("brickset", sku, "https://brickset.com/sets/x-1", stdin=page_html) == ("null" if py is None else py_json(py)), (sku, page_html)
+print("Brickset set pages: Swift == Python: OK")
+
+cache = tmp / "cache_in.json"
+cache.write_text('{"__version": 5, "6590870": {"item_number": "40914", "name": "Retro Jukebox", "url": ""}, '
+                 '"6000009": null, "5": {"item_number": "1"}}', encoding="utf-8")
+save_sku_cache(load_sku_cache(cache), tmp / "cache_py.json")
+swift("sku-cache", str(cache), str(tmp / "cache_sw.json"))
+assert (tmp / "cache_sw.json").read_bytes() == (tmp / "cache_py.json").read_bytes()
+swift("sku-cache", str(tmp / "cache_py.json"), str(tmp / "cache_sw2.json"))
+assert (tmp / "cache_sw2.json").read_bytes() == (tmp / "cache_py.json").read_bytes()
+print("lego_sku_lookup.json: written the same, and read by each other: OK")
 print("\nALL SWIFT PARITY TESTS PASSED")
