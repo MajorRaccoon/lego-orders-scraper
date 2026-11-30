@@ -69,7 +69,7 @@ from flask import Flask, Response, jsonify, request, send_file
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lego_folder_picker  # noqa: E402  (stdlib-only folder dialog, shared with the scraper)
 
-__version__ = "12"  # this webapp's own version, independent of lego_orders_scraper.py's
+__version__ = "13"  # this webapp's own version, independent of lego_orders_scraper.py's
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 SCRAPER_PATH = SCRIPT_DIR / "lego_orders_scraper.py"
@@ -103,6 +103,7 @@ NOVNC_PORT = os.environ.get("LEGO_NOVNC_PORT")
 # or "browser" (fallback: opened in the default browser). Unset otherwise.
 APP_MODE = os.environ.get("LEGO_APP_MODE")
 QUIT_HOOK = None  # the launcher installs a function here so /quit can shut the app down
+CLEAR_LOG_HOOK = None  # the Mac/Windows launcher installs a function here that empties its log file
 
 # Docker: files must stay in the container's data volume, so the "Save files to"
 # folder option is hidden there.
@@ -297,6 +298,12 @@ class ScrapeJob:
             if self.status == "running":
                 raise RuntimeError("A scrape is already running.")
             argv = build_argv(config)  # ValueError propagates to the caller as-is
+            if config.get("clear_log") and CLEAR_LOG_HOOK is not None:
+                # "Clear log file": empty the app's log before anything else, so it holds only this run.
+                try:
+                    CLEAR_LOG_HOOK()
+                except Exception:
+                    pass
             self.log_lines = []
             self.partial_line = ""
             self.status = "running"
@@ -480,6 +487,7 @@ def config_route():
         "default_output_dir": str(WORK_DIR),
         "output_dir": (load_settings().get("output_dir") or str(WORK_DIR)) if folder_option else str(WORK_DIR),
         "can_browse": folder_option and lego_folder_picker.dialog_available(),
+        "can_clear_log": CLEAR_LOG_HOOK is not None,
     })
 
 
@@ -777,6 +785,10 @@ INDEX_HTML = r"""<!doctype html>
       <input type="checkbox" id="no_tracking">
       <label for="no_tracking">Leave out tracking numbers (JSON, CSV and HTML)</label>
     </div>
+    <div class="check" id="clearLogRow" style="display:none">
+      <input type="checkbox" id="clear_log">
+      <label for="clear_log">Clear log file (empty it when you click Start, so it holds only that run)</label>
+    </div>
 
     <div class="actions">
       <button class="btn-start" id="btnStart">Start</button>
@@ -906,6 +918,7 @@ function collectConfig() {
     headless: $("headless").checked,
     fresh: $("fresh").checked,
     no_tracking: $("no_tracking").checked,
+    clear_log: $("clear_log").checked,
   };
 }
 
@@ -995,6 +1008,11 @@ fetch("/config").then((r) => r.json()).then((cfg) => {
     $("btnReveal").style.display = "inline-block";
     $("btnReveal").onclick = () => fetch("/reveal", {method: "POST", headers: {"Content-Type": "application/json"},
                                                      body: JSON.stringify({output_dir: $("output_dir").value})});
+  }
+  if (cfg.can_clear_log) {
+    $("clearLogRow").style.display = "flex";
+    try { $("clear_log").checked = localStorage.getItem("clear_log") === "1"; } catch (e) {}
+    $("clear_log").onchange = () => { try { localStorage.setItem("clear_log", $("clear_log").checked ? "1" : "0"); } catch (e) {} };
   }
   if (cfg.app_mode === "browser") {
     $("btnQuit").style.display = "inline-block";
