@@ -1,15 +1,27 @@
 # LEGO Order Scraper
 
-A personal tool that downloads **your own** LEGO.com order history, with item-level detail, and saves it as JSON, CSV and an HTML report.
+Personal tools that collect **your own** LEGO order history, with item-level detail, and save it as JSON, CSV and an HTML report.
 
-For every order it records the order number, date, status and total. For every item it records the name, item number or SKU, quantity, regular and sale price, free-gift / backorder / gift-card / loose-piece flags, custom build IDs (Minifigure Factory) and tracking number. The HTML report also has a **monthly spending table** and a **bar chart of monthly spending for each year**.
+For every order they record the order number, date, status and total. For every item they record the name, item number or SKU, quantity, regular and sale price, free-gift / backorder / gift-card / loose-piece flags, custom build IDs (Minifigure Factory) and tracking number.
+
+The HTML report lists every order with its items: item number, quantity, the **price of one** and the line **Total**. Each order has a **Back to top** link. It also has a **monthly spending table** and a **bar chart of monthly spending for each year**; each month in both links to the first order placed that month.
+
+## The apps
+
+| App | Where | Icon | What it reads |
+|---|---|---|---|
+| **LEGO Order Scraper** | Mac (Swift), Windows, command line, web UI, Docker | red 3×2 brick | Your order history on LEGO.com. The Mac app can also read your **LEGO Insiders points** history. |
+| **LEGO Mail Orders** | Mac | blue 2×2 brick | Your LEGO Shop emails and PDF receipts in Apple Mail. No LEGO.com login. |
+| **LEGO Orders** | iPhone and iPad (TestFlight) | red 3×2 brick | The same as the Mac LEGO Order Scraper: orders and Insiders points. |
+
+Ready-made Mac and Windows apps are on the repo's **Releases** page. The rest of this page is mostly about LEGO Order Scraper; LEGO Mail Orders and the iPhone/iPad app have their own sections and READMEs.
 
 It reads LEGO.com through a real web browser. **You log in to LEGO.com yourself** in that browser (so CAPTCHA and 2FA work normally). The tool never asks for or stores your password. Which browser depends on how you run it:
 
 - **Command line, web UI, Docker and the Windows app** drive a Chromium browser with [Playwright](https://playwright.dev/python/), which is written in Python.
 - **The macOS app** is written in Swift and uses Apple's built-in **WebKit**, the engine behind Safari, inside its own window. It needs no Python, no Playwright and no Chromium download.
 
-Both read the same pages and produce identical files. The tests check this.
+Both read the same pages and produce identical order files. The tests check this. **LEGO Insiders points** (below) is only in the Swift apps: Mac, iPhone and iPad.
 
 There are five ways to run it:
 
@@ -127,6 +139,7 @@ python3 lego_orders_webapp.py --no-browser     # don't auto-open a browser tab
 - **Save files to** starts with the data folder. Click **Browse…** to pick another folder in your system's folder dialog, or **Use default** to go back. The page remembers your choice. (Hidden in Docker, where files stay in the data volume.)
 - The **HTML report file name** box starts as `lego_orders.html`. Clear it to skip the report.
 - The **Leave out tracking numbers** checkbox is the same as `--no-tracking`.
+- **Clear log file** (only in the Windows app and the older Python Mac app, which keep a log file): empties the log when you click **Start**, so it holds only that run. The page remembers the choice.
 - **Stop** asks the scraper to finish gracefully. Clicking it a second time stops it immediately.
 - Result files appear as download links when the run finishes. They're saved in `~/Library/Application Support/LEGO Order Scraper/` on a Mac, the same folder as the command line and Mac app, and each run is recorded in `~/Library/Logs/LEGO Order Scraper.log`.
 - The web page keeps running after a scrape finishes, so you can start another one, and Terminal doesn't return to its prompt. When a scrape ends, Terminal shows a reminder. Press **Ctrl+C** in Terminal to quit.
@@ -192,9 +205,9 @@ More details: [`docker/README-docker.md`](docker/README-docker.md).
 
 A native Mac app written in Swift. It uses macOS's built-in **WebKit** (Safari's engine) instead of Playwright and Chromium. LEGO.com appears inside the app window, so you log in right there. It needs no Python and downloads no extra browser. Files are in [`mac-swift/`](mac-swift/).
 
-### Build it (once)
+### Get it
 
-Needs macOS 13+ and Xcode (or the command-line tools: `xcode-select --install`).
+Download **LEGO-Order-Scraper-macOS.zip** from the repo's **Releases** page, or build it (needs macOS 13+ and Xcode, or the command-line tools: `xcode-select --install`):
 
 ```bash
 cd mac-swift
@@ -206,10 +219,20 @@ The result is `mac-swift/dist/LEGO Order Scraper.app` (Apple Silicon and Intel).
 ### Use it
 
 1. Double-click **LEGO Order Scraper**, choose your options, and click **Start**.
-2. First time only: log in to LEGO.com in the browser on the right side of the window. The app continues by itself once your orders appear.
+2. First time only: log in to LEGO.com in the browser on the right side of the window. The app continues by itself once your orders appear, or click **I've logged in, continue**.
 3. When it's done, click **Open HTML report** or **Show files in Finder**.
 
 To save the files somewhere else, use **Save files to → Browse…** at the top of the window. The app remembers your choice; **Use default** goes back.
+
+Options:
+- **Fetch: Orders / Insiders points**: your LEGO.com order history, or your LEGO Insiders **Points History** (every purchase that earned points, including LEGO Store purchases). Switching it also switches the browser to that page.
+- **Only orders placed on or after** (default 02/01/2024; in Insiders points mode, 01/01/2010), **Max orders**, **Refetch everything**, **Also make an HTML report**, **Leave out tracking numbers**.
+- Insiders points mode only:
+  - **Look up SKUs on Brickset (via DuckDuckGo and Google)**: finds the set number and name for purchase lines that only have a SKU.
+  - **Use LEGO SKU lookup file (if available)**, on by default: uses the answers already saved in `lego_sku_lookup.json`, including ones from your receipts (see LEGO Mail Orders below).
+- **Advanced**: the three wait times, **Save page text for troubleshooting**, and **Clear log file** (empties the log at each **Start**).
+
+Insiders points details: [`mac-swift/README-swift.md`](mac-swift/README-swift.md#lego-insiders-points).
 
 - Data: `~/Library/Application Support/LEGO Order Scraper/` (same files and format as the command line, so runs resume across versions)
 - Log: `~/Library/Logs/LEGO Order Scraper.log`
@@ -222,7 +245,9 @@ More details and troubleshooting: [`mac-swift/README-swift.md`](mac-swift/README
 
 ### Reading orders from Apple Mail instead
 
-**LEGO Mail Orders** is a second Mac app in the same folder. Instead of logging in to LEGO.com, it finds your LEGO Shop emails in Apple Mail: order confirmations, PDF receipts, shipping and delivery notices, and cancellations. It saves them as `lego_mail_orders.json`, `.csv` and `.html`, in the same format. It needs **Full Disk Access** to read Mail's folder, or you can point it at emails you exported from Mail.
+**LEGO Mail Orders** is a second Mac app in the same folder, with a blue icon. Instead of logging in to LEGO.com, it finds your LEGO Shop emails in Apple Mail: order confirmations, PDF receipts, shipping and delivery notices, and cancellations. It saves them as `lego_mail_orders.json`, `.csv` and `.html`, in the same format. It needs **Full Disk Access** to read Mail's folder, or you can point it at emails you exported from Mail.
+
+Its options include **Exclude orders with 0 item(s)**, **Save receipt SKUs for Insiders points** (off by default; saves each receipt's SKU → set number and name into `lego_sku_lookup.json` for LEGO Order Scraper's Insiders points mode), **Save matched emails for troubleshooting** and **Clear log file**.
 
 ```bash
 cd mac-swift
@@ -233,7 +258,7 @@ Or download **LEGO-Mail-Orders-macOS.zip** from the repo's **Releases** page. Fu
 
 ### iPhone and iPad
 
-**LEGO Orders** is the LEGO.com scraper as an iPhone/iPad app, with a Scrape tab and a Report tab, using the same code as the Mac app. It's installed through TestFlight. Setup and details: [`ios/README.md`](ios/README.md).
+**LEGO Orders** is the LEGO.com scraper as an iPhone/iPad app, with a Scrape tab and a Report tab, using the same code as the Mac app, Insiders points included. It's installed through TestFlight. Setup and details: [`ios/README.md`](ios/README.md).
 
 ---
 
@@ -243,7 +268,7 @@ A double-clickable Windows app (Windows 10 or 11), built for both x64 PCs and AR
 
 - **Get it:** from the repo's **Releases** page, or from the latest run of the **Windows app** workflow on the **Actions** tab. Choose **x64** for most PCs (Intel or AMD), or **arm64** for Windows on ARM (for example Snapdragon laptops).
 - **Use it:** unzip it, keep the folder together, and double-click **LEGO Order Scraper.exe**. If SmartScreen warns, click **More info → Run anyway**.
-- Data and log: `%LOCALAPPDATA%\LEGO Order Scraper\`. To save the files elsewhere, use **Save files to → Browse…** on the page. Quit with **Quit app** on the page, or by closing the console window.
+- Data and log: `%LOCALAPPDATA%\LEGO Order Scraper\`. To save the files elsewhere, use **Save files to → Browse…** on the page. Tick **Clear log file** to empty the log at each **Start**. Quit with **Quit app** on the page, or by closing the console window.
 
 Full details: [`windows-app/README-windows.md`](windows-app/README-windows.md).
 
@@ -258,8 +283,12 @@ On a Mac, every version saves these in `~/Library/Application Support/LEGO Order
 | `lego_orders.json` | One object per order, with a nested `items` list. |
 | `lego_orders.csv` | One row per item. Opens in Excel / Numbers / Google Sheets. (Before scraper v36 it was called `lego_order_items.csv`; an old file of that name is renamed automatically.) |
 | `lego_orders.html` | Self-contained report (all orders, items, a monthly spending table and per-year bar charts). Just open it in a browser. Written every run unless you use `--no-html`. |
+| `lego_mail_orders.json` / `.csv` / `.html` | The same three files from **LEGO Mail Orders**. Different names, so the two apps never overwrite each other. |
+| `lego_insiders_purchases.json` / `.csv` / `.html` | Insiders points mode (Mac, iPhone, iPad): every purchase, its invoices and the points each item earned. |
+| `lego_insiders_progress.json` | How far back Insiders points mode has read, so later runs can stop early. |
+| `lego_sku_lookup.json` | SKU → set number and name, from Brickset lookups and (optionally) your receipts. Shared by both Mac apps when they save to the same folder. |
 
-Prices: each item has `regular_price` and `sale_price`. They're equal when the item wasn't on sale, and both are empty for free gifts.
+Prices: each item has `regular_price` and `sale_price`. They're equal when the item wasn't on sale, and both are empty for free gifts. Like LEGO.com, they're for the whole line: 2 of a $219.99 set is 439.98. The HTML report shows the price of one and the line total.
 
 ---
 
@@ -276,14 +305,15 @@ Prices: each item has `regular_price` and `sale_price`. They're equal when the i
 
 ## For developers
 
+- App icons: `mac-app/make_icon.py` draws them (`python3 make_icon.py` for the red 3×2, `--mail` for the blue 2×2). The PNGs are in `mac-swift/Resources/`, `mac-app/`, `windows-app/` and `ios/Assets.xcassets/`.
 - `lego_folder_picker.py` shows the system folder dialog for `--output-dir browse` and the web UI's **Browse…** button.
 - **The scripts in the repo root are the source of truth.** `docker/`, `mac-app/` and `windows-app/` hold copies (the app launcher's source is `mac-app/lego_orders_app.py`). After editing, run:
   ```bash
   ./sync_copies.sh
   ```
-- Bump `__version__` in a script whenever you change it.
+- Bump `__version__` in a script whenever you change it. In the Swift code, bump `legoSwiftVersion` (`mac-swift/Sources/LegoCore/Models.swift`) for LegoCore and the LEGO.com apps, and `legoMailVersion` (`mac-swift/Sources/LegoMail/Version.swift`) for the Mail app.
 - **Signing the Mac apps:** the macOS workflow signs both apps with your certificate when the repository secrets `MACOS_CERT_P12_DEV` (certificate + private key exported from Keychain Access as a .p12, base64-encoded), `MACOS_CERT_DEV_PASSWORD` and `MACOS_CERT_DEV_SIGN_IDENTITY` (e.g. `Apple Development: Jane Doe (AB12CD34EF)`) are set; otherwise it signs ad-hoc. Locally: `SIGN_IDENTITY="Apple Development: …" ./build_mail_app.sh`. An Apple Development signature keeps macOS permissions such as Full Disk Access across updates, but only a notarized Developer ID signature removes the "can't be verified" warning.
-- **Making a release:** write the notes in `release-notes/vX.Y.Z.md`, merge to `main`, then run the **Release** workflow (Actions tab → Release → Run workflow) with the tag and a title. It builds and tests the macOS apps and both Windows apps from one commit, then publishes the release with all four zips and their SHA-256 checksums.
+- **Making a release:** write the notes in `release-notes/vX.Y.Z.md`, merge to `main`, then run the **Release** workflow (Actions tab → Release → Run workflow) with the tag and a title. It builds and tests the macOS apps and both Windows apps from one commit, then publishes the release with all four zips and their SHA-256 checksums. It also builds the iPhone/iPad app and uploads it to TestFlight when the App Store Connect secrets are set (see [`ios/README.md`](ios/README.md)).
 - Run the test suite (needs `playwright`, `cryptography` and `flask` installed):
   ```bash
   python3 lego-tests/run_tests.py

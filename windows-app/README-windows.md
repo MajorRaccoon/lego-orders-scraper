@@ -33,6 +33,10 @@ To build a new one on demand, click **Run workflow** on that page. Artifacts are
 
 To save the files somewhere else, use **Save files to → Browse…** at the top of the page. It opens the normal Windows folder dialog, and the page remembers your choice.
 
+Other options on the page: **Leave out tracking numbers**, **Fresh** (refetch everything), **Headless** (no browser window, once you're logged in), and **Clear log file** (empties the log when you click **Start**, so it holds only that run; the page remembers it).
+
+LEGO Insiders points and the Apple Mail reader are only in the Mac apps.
+
 **To quit:** click **Quit app** on the page, or close the console window. Progress is saved after every order, so quitting mid-run loses nothing already fetched.
 
 | What | Where |

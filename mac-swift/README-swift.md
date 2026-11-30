@@ -35,7 +35,11 @@ This runs the tests, then builds `mac-swift/dist/LEGO Order Scraper.app` (works 
 | Log | `~/Library/Logs/LEGO Order Scraper.log` |
 | Saved LEGO login | WebKit's storage for this app. Remove it with **Forget saved LEGO login**. |
 
-Options that match the command line: the since-date box is `--since-date`, **Max orders** is `--max-orders`, **Refetch everything** is `--fresh`, **Save files to** is `--output-dir`, **Leave out tracking numbers** is `--no-tracking`, and **Advanced** has the three wait times (`--delay`, `--load-more-delay`, `--load-more-final-wait`). `--cookie-source` isn't needed because you log in inside the app.
+Options that match the command line: the since-date box is `--since-date`, **Max orders** is `--max-orders`, **Refetch everything** is `--fresh`, **Save files to** is `--output-dir`, **Also make an HTML report** off is `--no-html`, **Leave out tracking numbers** is `--no-tracking`, and **Advanced** has the three wait times (`--delay`, `--load-more-delay`, `--load-more-final-wait`). `--cookie-source` isn't needed because you log in inside the app.
+
+Also under **Advanced**:
+- **Save page text for troubleshooting**: see [If orders come out wrong](#if-orders-come-out-wrong).
+- **Clear log file** (off by default): empties the log file when you click **Start**, so it holds only that run.
 
 ## LEGO Insiders points
 
@@ -50,13 +54,22 @@ Switch **Fetch** at the top of the window to **Insiders points** to read your LE
   - **Refetch everything** reads every page again.
 - **"Only purchases made on or after"** has its own date in this mode, **1/1/2010** by default, so every purchase is read. **Max orders** applies to purchases.
 - **Saved as** `lego_insiders_purchases.json`, `.csv` (one row per item) and `.html` (points by year, and every purchase with its items), next to the order files.
-- **SKU-only lines get their set number and name** when **Look up SKUs on Brickset (via Google)** is on (the default):
-  - **How:** the app searches Google for `LEGO <SKU> site:brickset.com` in its browser, opens the Brickset set pages it finds, and keeps the one whose **LEGO item numbers** list that SKU. The CSV gets a `brickset_url` column, and the report links each name to its Brickset page.
-  - **Once per SKU:** answers go in `lego_sku_lookup.json`, so later runs only search new SKUs. **Refetch everything** also retries the ones not found before.
-  - **Not looked up:** lines that already have a name, such as parts and boxes ("BRICK 1X3"). They aren't sets, so they're not on Brickset.
-  - **If Google asks you to prove you're not a robot,** the app stops searching and does the rest next run. You can also answer the check in the browser panel and run again.
-  - **How it searches:** it uses DuckDuckGo first, with the SKU in quotes (`"6590870" site:brickset.com`) so only exact matches count, then without quotes. Google comes last, with the search typed into its search box. Each search checks up to 8 Brickset pages. Each "not found" line in the log says what every search found.
-  - **No web search for receipt SKUs:** in **LEGO Mail Orders**, turn on **Save receipt SKUs for Insiders points** (off by default) and run it once. It saves the Article (SKU) → set number and name from your PDF receipts into the same `lego_sku_lookup.json`. With both apps saving to the same folder, those SKUs are known without searching.
+- **SKU-only lines get their set number and name** when **Look up SKUs on Brickset (via DuckDuckGo and Google)** is on (the default):
+  - **How:** for each SKU, the app searches in its own browser, in this order, until one works:
+    1. DuckDuckGo for `"6590870" site:brickset.com`, with the SKU in quotes so only exact matches count;
+    2. DuckDuckGo without the quotes;
+    3. Google's **Web** results (plain links only, without Google's AI answer);
+    4. Google with `-ai` added, typed into its search box.
+
+    It opens up to 8 Brickset set pages per search and keeps the one that lists the SKU. The CSV gets a `brickset_url` column, and the report links each name to its Brickset page.
+  - **Once per SKU:** answers go in `lego_sku_lookup.json`, so later runs only search new SKUs. **Refetch everything** also retries the ones not found before, and so does a new app version that searches better.
+  - **The log** says, for every SKU not found, what each search found. If Google gives no Brickset pages, it says what page Google showed (its title and first words), so a consent page or robot check stands out.
+  - **Robot checks:** once Google shows its "not a robot" check, the app stops asking Google for that SKU. It stops looking up SKUs when both DuckDuckGo and Google show one, and does the rest next run. You can answer a check in the browser panel and run again.
+  - **Not looked up:** lines that already have a name, such as parts and boxes ("BRICK 1X3"). They aren't sets, so they're not on Brickset. Some SKUs aren't on Brickset at all; no search finds those.
+- **Use LEGO SKU lookup file (if available)** (on by default) controls whether the answers already in `lego_sku_lookup.json` are used:
+  - **On:** known SKUs are filled in from the file, and only the others are searched. This works even with **Look up SKUs** off: the file's answers are used without searching.
+  - **Off:** the file's answers aren't used, and every SKU is looked up again. New answers are still added to the file, and "not found" never replaces a set number the file already has.
+- **No web search for receipt SKUs:** in **LEGO Mail Orders**, turn on **Save receipt SKUs for Insiders points** (off by default) and run it once. It saves the Article (SKU) → set number and name from your PDF receipts into the same `lego_sku_lookup.json`. With both apps saving to the same folder, those SKUs are known without searching.
 
 ## If orders come out wrong
 
@@ -97,7 +110,8 @@ xattr -dr com.apple.quarantine "/Applications/LEGO Order Scraper.app"
 mac-swift/
   Package.swift
   Sources/LegoCore/            parsing, merge/dedupe, JSON/CSV/HTML writers, scraping flow (no UI)
-  Sources/LegoOrderScraperApp/ SwiftUI window + WebKitPage (drives WKWebView for the scraper)
+  Sources/LegoWebKit/          WebKitPage: drives WKWebView for the scraper (shared with the iPhone/iPad app)
+  Sources/LegoOrderScraperApp/ the SwiftUI window
   Sources/lego-parity/         small CLI used by lego-tests to compare Swift output with Python's
   Tests/LegoCoreTests/         unit tests (ports of the Python tests + full runs against a fake LEGO.com)
   build_app.sh                 tests, universal release build, .app bundle, icon, ad-hoc signing, zip
@@ -109,3 +123,4 @@ mac-swift/
 - Self-check without clicking anything: `LEGO_SELFCHECK=/tmp/check "dist/LEGO Order Scraper.app/Contents/MacOS/LEGO Order Scraper"`. It loads LEGO.com, saves `window.png`, `page.png`, `state.txt`, `main-text.txt` and `main.html` into that folder, then quits. Add `LEGO_SELFCHECK_URL=<url>` to load a specific page, such as one order's detail page, instead of My Orders.
 - If LEGO changes its pages, fix the parser in **both** `lego_orders_scraper.py` and `Sources/LegoCore/Parsing.swift`. The parity test catches any mismatch.
 - Bump `legoSwiftVersion` in `Sources/LegoCore/Models.swift` on every change.
+- The icon is `Resources/icon.png` (red 3×2 brick); LEGO Mail Orders uses `Resources/icon-mail.png` (blue 2×2). `mac-app/make_icon.py` draws both.
