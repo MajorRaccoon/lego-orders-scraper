@@ -8,7 +8,7 @@ import Foundation
 
 public let skuLookupName = "lego_sku_lookup.json"
 /// Bumped when the lookup gets better: "not found" answers from an older version are tried again.
-public let skuLookupVersion = 4
+public let skuLookupVersion = 5
 
 /// What Brickset says about a SKU: the set number ("40914"), its name and the page it came from.
 public struct SKUInfo: Equatable {
@@ -56,6 +56,14 @@ public func googleQuery(forSKU sku: String) -> String { "\(sku) site:brickset.co
 public func googleSearchURL(forSKU sku: String) -> String {
     var c = URLComponents(string: "https://www.google.com/search")!
     c.queryItems = [URLQueryItem(name: "q", value: googleQuery(forSKU: sku)), URLQueryItem(name: "hl", value: "en")]
+    return c.url!.absoluteString
+}
+
+/// Google's "Web" results for `query` (udm=14): only the list of links, without the AI answer that
+/// can take the place of the results.
+public func googleWebSearchURL(query: String) -> String {
+    var c = URLComponents(string: "https://www.google.com/search")!
+    c.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "udm", value: "14"), URLQueryItem(name: "hl", value: "en")]
     return c.url!.absoluteString
 }
 
