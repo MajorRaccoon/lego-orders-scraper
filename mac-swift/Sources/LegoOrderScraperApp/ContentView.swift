@@ -114,6 +114,8 @@ struct ContentView: View {
                         secondsField("Wait for Load More to reappear", value: $model.loadMoreFinalWait)
                         Toggle("Save page text for troubleshooting", isOn: $model.savePageText)
                             .help("Saves each page the app reads to a page-text folder in the data folder. Useful if orders come out wrong.")
+                        Toggle("Clear log file", isOn: $model.clearLogFile)
+                            .help("Empties the log file at the start of each run, so it holds only that run.")
                     }
                     .padding(.top, 6)
                 }

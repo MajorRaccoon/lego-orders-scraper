@@ -27,6 +27,7 @@ final class MailAppModel: ObservableObject {
     /// Off unless the user turns it on.
     @Published var saveReceiptSKUs: Bool { didSet { defaults.set(saveReceiptSKUs, forKey: "saveReceiptSKUs") } }
     @Published var saveEmailText: Bool { didSet { defaults.set(saveEmailText, forKey: "saveEmailText") } }
+    @Published var clearLogFile: Bool { didSet { defaults.set(clearLogFile, forKey: "clearLogFile") } }
     @Published var fresh = false
     /// Where the JSON, CSV and HTML files are saved. Defaults to dataDir.
     @Published var outputDir: URL { didSet { defaults.set(outputDir.path, forKey: "outputDir"); refreshFiles() } }
@@ -66,6 +67,7 @@ final class MailAppModel: ObservableObject {
         excludeEmptyOrders = d.object(forKey: "excludeEmptyOrders") as? Bool ?? false  // unchecked by default
         saveReceiptSKUs = d.object(forKey: "saveReceiptSKUs") as? Bool ?? false  // unchecked by default
         saveEmailText = d.object(forKey: "saveEmailText") as? Bool ?? false
+        clearLogFile = d.object(forKey: "clearLogFile") as? Bool ?? false
         outputDir = d.string(forKey: "outputDir").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? MailAppModel.defaultDataDir
         mailFolder = d.string(forKey: "mailFolder").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? defaultMailFolder
         receiptFolder = d.string(forKey: "receiptFolder").map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -93,6 +95,18 @@ final class MailAppModel: ObservableObject {
         }
         if log.count > 5000 { log.removeFirst(log.count - 5000) }
         writeToLogFile(message + "\n")
+    }
+
+    /// Starts this run's part of the log file. With "Clear log file" on, the file is emptied first,
+    /// so it holds only this run.
+    private func startLogFile(_ stamp: String) {
+        if clearLogFile {
+            try? FileManager.default.createDirectory(at: logFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? Data().write(to: logFile)
+            writeToLogFile("===== \(stamp) =====\n")
+        } else {
+            writeToLogFile("\n===== \(stamp) =====\n")
+        }
     }
 
     private func writeToLogFile(_ s: String) {
@@ -152,7 +166,7 @@ final class MailAppModel: ObservableObject {
         log = []
         phase = .running
         status = "Reading your mail..."
-        writeToLogFile("\n===== \(stamp) =====\n")
+        startLogFile(stamp)
         append("LEGO Mail Orders v\(legoMailVersion)")
         append("Reading: \(display(mailFolder))")
         if let r = receiptFolder { append("Receipt PDFs: \(display(r))") }

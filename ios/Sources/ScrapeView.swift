@@ -189,6 +189,7 @@ struct OptionsView: View {
                     secondsStepper("Wait after Load More", value: $model.loadMoreDelay)
                     secondsStepper("Wait for Load More to reappear", value: $model.loadMoreFinalWait)
                     Toggle("Save page text for troubleshooting", isOn: $model.savePageText)
+                    Toggle("Clear log file", isOn: $model.clearLogFile)
                 }
 
                 Section {
