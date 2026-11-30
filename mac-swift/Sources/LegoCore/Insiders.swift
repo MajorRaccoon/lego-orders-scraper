@@ -506,18 +506,28 @@ public final class InsidersScraper {
             var source = ""
             var notes: [String] = []
             var checked = Set<String>()
-            var robotChecks = 0
+            var blockedBy = Set<String>()
+            // DuckDuckGo with the SKU in quotes, then without; then Google's "Web" results (plain links,
+            // no AI answer), then the search typed into Google with "-ai" (no AI answer either).
             let searches: [(engine: String, query: String)] = [
                 ("DuckDuckGo", "\"\(sku)\" site:brickset.com"),
                 ("DuckDuckGo", googleQuery(forSKU: sku)),
-                ("Google", googleQuery(forSKU: sku)),
+                ("Google Web", googleQuery(forSKU: sku)),
+                ("Google", googleQuery(forSKU: sku) + " -ai"),
             ]
             for search in searches where info == nil {
-                let found = search.engine == "Google" ? try await googleLinks(search.query) : try await duckDuckGoLinks(search.query)
-                if found.robotCheck { robotChecks += 1 }
+                let google = search.engine.hasPrefix("Google")
+                if google && blockedBy.contains("Google") { continue }  // its robot check would only come back
+                let found: (links: [String], note: String, robotCheck: Bool)
+                switch search.engine {
+                case "Google Web": found = try await googleLinks(search.query, webTab: true)
+                case "Google": found = try await googleLinks(search.query, webTab: false)
+                default: found = try await duckDuckGoLinks(search.query)
+                }
+                if found.robotCheck { blockedBy.insert(google ? "Google" : "DuckDuckGo") }
                 let fresh = found.links.filter { !checked.contains($0) }.prefix(8)
                 if fresh.isEmpty {
-                    notes.append("\(search.engine) (\(search.query)): \(found.note)")
+                    notes.append("\(search.engine) (\(search.query)): \(found.links.isEmpty ? found.note : "only pages checked already")")
                     continue
                 }
                 var rejected = 0
@@ -539,7 +549,7 @@ public final class InsidersScraper {
             try saveSKUCache(cache, to: cacheURL)
             log("  [\(n + 1)/\(skus.count)] SKU \(sku): "
                 + (info.map { "\($0.itemNumber) \($0.name) (found through \(source))" } ?? "not found -- " + notes.joined(separator: "; ")))
-            if robotChecks >= 2 && info == nil {
+            if blockedBy.count >= 2 && info == nil {
                 log("DuckDuckGo and Google both asked for their robot check. Stopped looking up SKUs; the other "
                     + "\(skus.count - n - 1) will be looked up next time.")
                 break
@@ -563,11 +573,16 @@ public final class InsidersScraper {
         return ([], "no Brickset set pages", false)
     }
 
-    /// Google's results for `query`, typed into its search box like a person (the search address is
-    /// only a fallback): the Brickset set links, or why there are none.
-    func googleLinks(_ query: String) async throws -> (links: [String], note: String, robotCheck: Bool) {
-        if !page.currentURL.hasPrefix("https://www.google.") { try await page.goto(googleHomeURL, timeout: 30) }
-        if await !page.submitSearch(query) {
+    /// Google's results for `query`: on its "Web" tab (`webTab`, plain links only), or typed into its
+    /// search box like a person (the search address is only a fallback). The Brickset set links, or
+    /// why there are none.
+    func googleLinks(_ query: String, webTab: Bool) async throws -> (links: [String], note: String, robotCheck: Bool) {
+        if webTab {
+            try await page.goto(googleWebSearchURL(query: query), timeout: 30)
+        } else if !page.currentURL.hasPrefix("https://www.google.") {
+            try await page.goto(googleHomeURL, timeout: 30)
+        }
+        if !webTab, await !page.submitSearch(query) {
             var c = URLComponents(string: "https://www.google.com/search")!
             c.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "hl", value: "en")]
             try await page.goto(c.url!.absoluteString, timeout: 30)
