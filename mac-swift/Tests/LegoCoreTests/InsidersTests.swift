@@ -341,6 +341,46 @@ final class SKULookupTests: XCTestCase {
 
 @MainActor
 final class SKULookupScraperTests: XCTestCase {
+    func testSKULookupFileCanBeIgnored() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("skufile-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let row = """
+        11/21/2026\tWEB_T100000302\t
+        Invoice: WEB_5550000302
+        +100
+        SKU: 6590870
+        +0
+        SKU: 6000021
+        +0
+
+        """
+        var o = InsidersOptions(jsonURL: tmp.appendingPathComponent(insidersJSONName), csvURL: tmp.appendingPathComponent(insidersCSVName),
+                                htmlURL: nil)
+        o.delay = 0; o.pageWait = 1; o.lookupDelay = 0
+        o.skuCacheURL = tmp.appendingPathComponent(skuLookupName)
+        // The file knows 6590870 (e.g. from a receipt) and 6000021; nothing can be found online.
+        try saveSKUCache(["6590870": SKUInfo(itemNumber: "40914", name: "Retro Jukebox", url: ""),
+                          "6000021": SKUInfo(itemNumber: "40001", name: "Test Set", url: "")], to: o.skuCacheURL!)
+        let page = FakeInsidersPage(pages: [insidersPage([row])])
+        let fetch: (URL) async throws -> String = { _ in "" }
+
+        // Lookups off, file on: the file's answers are used without searching.
+        var all = try await InsidersScraper(page: page, stop: StopFlag(), log: { _ in }, waitForLogin: {}, fetchHTML: fetch).run(o)
+        XCTAssertEqual(all[0].items.map(\.itemNumber), ["40914", "40001"])
+        XCTAssertTrue(page.googleVisits.isEmpty)
+
+        // File off: both SKUs are looked up (and not found), the file's answers aren't used...
+        o.lookUpSKUs = true; o.useSKULookupFile = false; o.fresh = true
+        all = try await InsidersScraper(page: page, stop: StopFlag(), log: { _ in }, waitForLogin: {}, fetchHTML: fetch).run(o)
+        XCTAssertEqual(all[0].items.map(\.itemNumber), [nil, nil])
+        XCTAssertEqual(page.googleVisits.filter { $0.contains("udm=14") }.count, 2)
+        // ...but stay in the file: "not found" never replaces a set it has.
+        let saved = loadSKUCache(o.skuCacheURL!)
+        XCTAssertEqual(saved["6590870"] ?? nil, SKUInfo(itemNumber: "40914", name: "Retro Jukebox", url: ""))
+        XCTAssertEqual(saved["6000021"] ?? nil, SKUInfo(itemNumber: "40001", name: "Test Set", url: ""))
+    }
+
     func testLooksUpEachSKUOnceAndStopsWhenGoogleBlocks() async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("skus-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)

@@ -175,12 +175,13 @@ struct OptionsView: View {
                     Toggle("Leave out tracking numbers", isOn: $model.leaveOutTracking)
                         .disabled(model.fetchMode == .insiders)
                     if model.fetchMode == .insiders {
-                        Toggle("Look up SKUs on Brickset (via Google)", isOn: $model.lookUpSKUs)
+                        Toggle("Look up SKUs on Brickset (via DuckDuckGo and Google)", isOn: $model.lookUpSKUs)
+                        Toggle("Use LEGO SKU lookup file (if available)", isOn: $model.useSKULookupFile)
                     }
                 } header: {
                     Text("What to fetch")
                 } footer: {
-                    Text("Normally orders fetched before are kept and only new detail is fetched. \"Refetch everything\" ignores that, for the next run only. In Insiders points mode, \"Look up SKUs\" searches Google for each new SKU and adds its set number and name from brickset.com.")
+                    Text("Normally orders fetched before are kept and only new detail is fetched. \"Refetch everything\" ignores that, for the next run only. In Insiders points mode, \"Look up SKUs\" searches for each new SKU and adds its set number and name from brickset.com; \"Use LEGO SKU lookup file\" uses the answers saved in lego_sku_lookup.json (turn it off to look every SKU up again).")
                 }
 
                 Section("Advanced") {

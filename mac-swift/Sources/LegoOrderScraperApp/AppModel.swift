@@ -30,6 +30,7 @@ final class AppModel: ObservableObject {
     @Published var loadMoreFinalWait: Double { didSet { defaults.set(loadMoreFinalWait, forKey: "loadMoreFinalWait") } }
     @Published var savePageText: Bool { didSet { defaults.set(savePageText, forKey: "savePageText") } }
     @Published var lookUpSKUs: Bool { didSet { defaults.set(lookUpSKUs, forKey: "lookUpSKUs") } }
+    @Published var useSKULookupFile: Bool { didSet { defaults.set(useSKULookupFile, forKey: "useSKULookupFile") } }
     @Published var fetchMode: FetchMode {
         didSet {
             defaults.set(fetchMode.rawValue, forKey: "fetchMode")
@@ -88,6 +89,7 @@ final class AppModel: ObservableObject {
         savePageText = d.object(forKey: "savePageText") as? Bool ?? false
         fetchMode = mode
         lookUpSKUs = d.object(forKey: "lookUpSKUs") as? Bool ?? true
+        useSKULookupFile = d.object(forKey: "useSKULookupFile") as? Bool ?? true
         outputDir = d.string(forKey: "outputDir").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? AppModel.defaultDataDir
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
         renameOldCSV(csvURL)
@@ -204,6 +206,7 @@ final class AppModel: ObservableObject {
         var o = InsidersOptions(jsonURL: jsonURL, csvURL: csvURL, htmlURL: makeHTML ? htmlURL : nil)
         o.maxPurchases = maxPurchases
         o.lookUpSKUs = lookUpSKUs
+        o.useSKULookupFile = useSKULookupFile
         o.skuCacheURL = outputDir.appendingPathComponent(skuLookupName)
         o.sinceDate = useSinceDate ? SimpleDate(sinceDate) : nil
         o.fresh = fresh
