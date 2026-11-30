@@ -102,6 +102,8 @@ struct MailContentView: View {
                             .help("Adds each PDF receipt's Article number (the \"SKU\" on the LEGO Insiders Points History) with its set number and name to lego_sku_lookup.json in the Save files to folder. The LEGO.com app's Insiders points mode then uses them instead of searching the web.")
                         Toggle("Start fresh (forget orders from earlier runs)", isOn: $model.fresh)
                             .help("Normally, orders found in an earlier run are kept even if their emails have since been deleted.")
+                        Toggle("Clear log file", isOn: $model.clearLogFile)
+                            .help("Empties the log file at the start of each run, so it holds only that run.")
                         Toggle("Save matched emails for troubleshooting", isOn: $model.saveEmailText)
                             .help("Saves the text of every LEGO order email, with what the app read from it. Contains your order details and address.")
                         if model.saveEmailText {

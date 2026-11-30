@@ -96,8 +96,10 @@ struct ContentView: View {
                             .help("Tracking numbers are left blank in the JSON, CSV and HTML files.")
                             .disabled(model.fetchMode == .insiders)
                         if model.fetchMode == .insiders {
-                            Toggle("Look up SKUs on Brickset (via Google)", isOn: $model.lookUpSKUs)
-                                .help("For purchase lines with only a SKU, searches Google for \"LEGO <SKU>\" on brickset.com and adds the set number and name. Each SKU is looked up once (kept in lego_sku_lookup.json).")
+                            Toggle("Look up SKUs on Brickset (via DuckDuckGo and Google)", isOn: $model.lookUpSKUs)
+                                .help("For purchase lines with only a SKU, searches for \"<SKU> site:brickset.com\" and adds the set number and name. Each SKU is looked up once (kept in lego_sku_lookup.json).")
+                            Toggle("Use LEGO SKU lookup file (if available)", isOn: $model.useSKULookupFile)
+                                .help("Uses the set numbers and names already in lego_sku_lookup.json (from earlier lookups, and from receipts when the Mail app's \"Save receipt SKUs\" option is on). Off: the file is ignored and every SKU is looked up again; new answers are still added to it.")
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -112,6 +114,8 @@ struct ContentView: View {
                         secondsField("Wait for Load More to reappear", value: $model.loadMoreFinalWait)
                         Toggle("Save page text for troubleshooting", isOn: $model.savePageText)
                             .help("Saves each page the app reads to a page-text folder in the data folder. Useful if orders come out wrong.")
+                        Toggle("Clear log file", isOn: $model.clearLogFile)
+                            .help("Empties the log file at the start of each run, so it holds only that run.")
                     }
                     .padding(.top, 6)
                 }

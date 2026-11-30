@@ -29,7 +29,9 @@ final class AppModel: ObservableObject {
     @Published var loadMoreDelay: Double { didSet { defaults.set(loadMoreDelay, forKey: "loadMoreDelay") } }
     @Published var loadMoreFinalWait: Double { didSet { defaults.set(loadMoreFinalWait, forKey: "loadMoreFinalWait") } }
     @Published var savePageText: Bool { didSet { defaults.set(savePageText, forKey: "savePageText") } }
+    @Published var clearLogFile: Bool { didSet { defaults.set(clearLogFile, forKey: "clearLogFile") } }
     @Published var lookUpSKUs: Bool { didSet { defaults.set(lookUpSKUs, forKey: "lookUpSKUs") } }
+    @Published var useSKULookupFile: Bool { didSet { defaults.set(useSKULookupFile, forKey: "useSKULookupFile") } }
     @Published var fetchMode: FetchMode {
         didSet {
             defaults.set(fetchMode.rawValue, forKey: "fetchMode")
@@ -86,8 +88,10 @@ final class AppModel: ObservableObject {
         loadMoreDelay = d.object(forKey: "loadMoreDelay") as? Double ?? 1.2
         loadMoreFinalWait = d.object(forKey: "loadMoreFinalWait") as? Double ?? 5.0
         savePageText = d.object(forKey: "savePageText") as? Bool ?? false
+        clearLogFile = d.object(forKey: "clearLogFile") as? Bool ?? false
         fetchMode = mode
         lookUpSKUs = d.object(forKey: "lookUpSKUs") as? Bool ?? true
+        useSKULookupFile = d.object(forKey: "useSKULookupFile") as? Bool ?? true
         outputDir = d.string(forKey: "outputDir").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? AppModel.defaultDataDir
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
         renameOldCSV(csvURL)
@@ -120,6 +124,18 @@ final class AppModel: ObservableObject {
         }
         if log.count > 5000 { log.removeFirst(log.count - 5000) }
         writeToLogFile(message + "\n")
+    }
+
+    /// Starts this run's part of the log file. With "Clear log file" on, the file is emptied first,
+    /// so it holds only this run.
+    private func startLogFile(_ stamp: String) {
+        if clearLogFile {
+            try? FileManager.default.createDirectory(at: logFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? Data().write(to: logFile)
+            writeToLogFile("===== \(stamp) =====\n")
+        } else {
+            writeToLogFile("\n===== \(stamp) =====\n")
+        }
     }
 
     private func writeToLogFile(_ s: String) {
@@ -169,7 +185,7 @@ final class AppModel: ObservableObject {
         log = []
         phase = .running
         status = "Running..."
-        writeToLogFile("\n===== \(stamp) =====\n")
+        startLogFile(stamp)
         append("LEGO Order Scraper (native) v\(legoSwiftVersion)")
         append(o.sinceDate.map { "Since date: \($0) (turn off \"Only orders since\" for every order)" }
                ?? "Since date: none (fetching all orders)")
@@ -204,6 +220,7 @@ final class AppModel: ObservableObject {
         var o = InsidersOptions(jsonURL: jsonURL, csvURL: csvURL, htmlURL: makeHTML ? htmlURL : nil)
         o.maxPurchases = maxPurchases
         o.lookUpSKUs = lookUpSKUs
+        o.useSKULookupFile = useSKULookupFile
         o.skuCacheURL = outputDir.appendingPathComponent(skuLookupName)
         o.sinceDate = useSinceDate ? SimpleDate(sinceDate) : nil
         o.fresh = fresh
@@ -215,7 +232,7 @@ final class AppModel: ObservableObject {
         log = []
         phase = .running
         status = "Running..."
-        writeToLogFile("\n===== \(stamp) =====\n")
+        startLogFile(stamp)
         append("LEGO Order Scraper (native) v\(legoSwiftVersion) -- LEGO Insiders points")
         append(o.sinceDate.map { "Since date: \($0) (turn off \"Only orders since\" for every purchase)" }
                ?? "Since date: none (reading every purchase)")

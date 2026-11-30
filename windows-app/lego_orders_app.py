@@ -234,6 +234,7 @@ def shutdown(web, server):
 def run_gui(serve_only=False, port=None):
     paths = configure_environment()
     windows = platform.system() == "Windows"
+    log = None
     # "browser" = the page gets a "Quit app" button (no app window to close).
     os.environ["LEGO_APP_MODE"] = "browser" if windows else "window"
     if not serve_only:
@@ -252,6 +253,13 @@ def run_gui(serve_only=False, port=None):
 
     port = port or free_port()
     server, web = start_server(port)
+    if log is not None:
+        def clear_log():
+            """The page's "Clear log file": empty the log so it holds only the next run."""
+            log.flush()
+            log.truncate(0)
+            print(f"--- {APP_NAME} log cleared {time.ctime()} ---")
+        web.CLEAR_LOG_HOOK = clear_log
     url = f"http://127.0.0.1:{port}/"
     print(f"Serving {url} (data folder: {paths['work']})", flush=True)
 

@@ -376,6 +376,10 @@ public struct InsidersOptions {
     /// Look up SKU-only lines on Brickset (through a Google search); answers are kept in skuCacheURL.
     public var lookUpSKUs = false
     public var skuCacheURL: URL?
+    /// Use the answers already in skuCacheURL (lego_sku_lookup.json, also filled from receipts by the
+    /// Mail app). Off: every SKU is looked up again and the file's answers aren't used; answers found
+    /// are still saved to it (without replacing a set it has with "not found").
+    public var useSKULookupFile = true
     /// Seconds to wait between Google searches (searching too fast gets a "not a robot" check).
     public var lookupDelay: Double = 2.0
 
@@ -484,7 +488,10 @@ public final class InsidersScraper {
         if let reachedEnd { try? saveInsidersCoverage(reachedEnd.union(earlier), to: progressURL) }
         var all = mergeInsidersPurchases(found, previous: previous)
         if o.lookUpSKUs, let cacheURL = o.skuCacheURL, !stop.requested {
-            all = try await lookUpSKUs(all, cacheURL: cacheURL, retryNotFound: o.fresh, delay: o.lookupDelay)
+            all = try await lookUpSKUs(all, cacheURL: cacheURL, retryNotFound: o.fresh, delay: o.lookupDelay,
+                                       useFile: o.useSKULookupFile)
+        } else if o.useSKULookupFile, let cacheURL = o.skuCacheURL {
+            all = applySKUInfo(all, loadSKUCache(cacheURL))  // no searching: only what the file already knows
         }
         try writeInsidersOutputs(all, json: o.jsonURL, csv: o.csvURL, html: o.htmlURL)
         log("\nSaved \(all.count) purchase(s) (\(found.count) read this time), \(pyCommaInt(all.reduce(0) { $0 + $1.points })) points in all.")
@@ -495,8 +502,13 @@ public final class InsidersScraper {
     /// Brickset set pages found (up to 8 per search) and keep the one that mentions the SKU. Searches,
     /// in order: DuckDuckGo with the SKU in quotes (exact matches), DuckDuckGo without quotes, then
     /// Google (typed into its search box). Saves the answers after each SKU.
-    func lookUpSKUs(_ purchases: [InsidersPurchase], cacheURL: URL, retryNotFound: Bool, delay: Double) async throws -> [InsidersPurchase] {
-        var cache = loadSKUCache(cacheURL)
+    /// With `useFile` off, the answers already in the file aren't used (every SKU is looked up), but
+    /// what's found is still added to it.
+    func lookUpSKUs(_ purchases: [InsidersPurchase], cacheURL: URL, retryNotFound: Bool, delay: Double,
+                    useFile: Bool = true) async throws -> [InsidersPurchase] {
+        var fileCache = loadSKUCache(cacheURL)
+        var cache = useFile ? fileCache : [:]
+        if !useFile { log("\nNot using \(skuLookupName) (\"Use LEGO SKU lookup file\" is off): every SKU is looked up.") }
         let skus = skusToLookUp(purchases, cache, retryNotFound: retryNotFound)
         if skus.isEmpty { return applySKUInfo(purchases, cache) }
         log("\nLooking up \(skus.count) SKU(s) on Brickset (through DuckDuckGo, then Google)...")
@@ -546,7 +558,8 @@ public final class InsidersScraper {
                 if info == nil { notes.append("\(search.engine) (\(search.query)): \(rejected) Brickset page(s), none mention it") }
             }
             cache[sku] = .some(info)
-            try saveSKUCache(cache, to: cacheURL)
+            if info != nil || (fileCache[sku] ?? nil) == nil { fileCache[sku] = .some(info) }  // never drop a set the file has
+            try saveSKUCache(fileCache, to: cacheURL)
             log("  [\(n + 1)/\(skus.count)] SKU \(sku): "
                 + (info.map { "\($0.itemNumber) \($0.name) (found through \(source))" } ?? "not found -- " + notes.joined(separator: "; ")))
             if blockedBy.count >= 2 && info == nil {
